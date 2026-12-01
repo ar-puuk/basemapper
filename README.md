@@ -520,11 +520,11 @@ pixel-by-pixel against MapLibre GL JS by the golden-image tests
 
 ## Developer setup (Windows, R package)
 
-On Windows the R package is built with the **`x86_64-pc-windows-gnu`** Rust
-target and RTools45: the MSVC toolchain cannot import R.dll's DATA-exported
-globals. `R CMD INSTALL` does the rest: `configure.win` generates the R import
-library, and `src/Makevars.win` syncs the core crate into the package and runs
-cargo.
+On Windows the R package is built with RTools45 and the **`x86_64-pc-windows-gnu`**
+Rust target (**`aarch64-pc-windows-gnullvm`** on Windows on Arm): the MSVC
+toolchain cannot import R.dll's DATA-exported globals. `R CMD INSTALL` does the
+rest: `src/Makevars.win` syncs the core crate into the package, runs cargo and
+links R.dll.
 
 ```powershell
 # One-time setup: install RTools45 (R sets RTOOLS45_HOME), then
@@ -535,7 +535,8 @@ R CMD INSTALL r-basemapper
 ```
 
 On Linux and macOS, `R CMD INSTALL r-basemapper` uses `src/Makevars` and the
-host Rust target.
+host Rust target; under webR (Emscripten) the same file builds for
+`wasm32-unknown-emscripten`.
 
 ---
 

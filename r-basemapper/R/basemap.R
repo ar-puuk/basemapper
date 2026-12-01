@@ -390,7 +390,7 @@ basemap_alt <- function(m) {
   v <- m$.prepared$view
   c0 <- v$center
   crs <- crs_name(m$.prepared$crs)
-  sprintf("Basemap of %s around %.2f° %s, %.2f° %s at zoom %.1f (1:%s)%s",
+  sprintf("Basemap of %s around %.2f\u00b0 %s, %.2f\u00b0 %s at zoom %.1f (1:%s)%s",
           paste(vapply(m$styles, style_label, character(1)), collapse = " under "),
           abs(c0[2]), if (c0[2] >= 0) "N" else "S", abs(c0[1]), if (c0[1] >= 0) "E" else "W",
           v$zoom, format(round(v$scale), big.mark = ","),
