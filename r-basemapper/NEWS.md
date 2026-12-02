@@ -1,3 +1,24 @@
+# basemapper (development version)
+
+## Fixes
+
+- **webR: the package works in the browser** (#23). Under webR (R in the
+  browser) it now loads, renders, and reports errors. Before:
+  - The webR binary installed but did not load ("imported function does not
+    match the expected type"). extendr-ffi 0.9.0 declares R's `R_getVarEx`
+    with the wrong arguments, and WebAssembly, unlike native linkers, checks
+    them. The package now builds with a copy of extendr-ffi that has
+    extendr's fix, until an extendr release includes it.
+  - Any error from the Rust core (a bad argument, a failed download) aborted
+    R. Errors raised from Rust unwind through code that cannot unwind under
+    WebAssembly, so the core now returns its errors and R raises them. The
+    errors and their classes are unchanged.
+  - Downloads went through webR's `url()`, which hands back the body of an
+    HTTP error page as if the request had succeeded: a tile server's
+    "403 Access blocked" image was drawn as the map. Downloads are now a
+    synchronous `XMLHttpRequest`, with the real status, the URL after
+    redirects, and the response headers (so cache lifetimes are kept too).
+
 # basemapper 0.5.1
 
 ## Installation
