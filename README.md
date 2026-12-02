@@ -30,6 +30,19 @@ GL JS (see [How rendering works](docs/rendering-engine.md)).
 
 ### R
 
+From [R-universe](https://ar-puuk.r-universe.dev/basemapper), which has
+prebuilt binaries for Windows and macOS (no Rust toolchain or Rtools needed):
+
+```r
+install.packages("basemapper", repos = c("https://ar-puuk.r-universe.dev", "https://cloud.r-project.org"))
+
+# or with pak
+pak::repo_add("https://ar-puuk.r-universe.dev")
+pak::pak("basemapper")
+```
+
+Or from GitHub, building from source:
+
 ```r
 # Any one of these installs the latest release; each compiles the Rust core.
 pak::pak("ar-puuk/basemapper/r-basemapper")
@@ -50,7 +63,7 @@ Depends on: `ggplot2 (>= 3.4)`, `cli`, `jsonlite (>= 1.8)`,
 Optional: `sf (>= 1.0)` for bounds in other CRSs and `sf` objects,
 `terra (>= 1.7)` for `as_raster()`, `tmap (>= 4.0)` for `tm_basemap()`.
 
-> CRAN and R-Universe packages are planned after an extended testing period.
+> A CRAN release is planned after an extended testing period.
 
 ### Python
 

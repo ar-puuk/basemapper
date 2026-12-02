@@ -50,7 +50,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      # The runners' Ubuntu mirror sometimes crawls or stalls (#21): apt never
+      # gives up on a stalled download, so time it out and retry it, and cap
+      # the R setup steps (seconds when the mirror is healthy) so a crawl
+      # fails in minutes, to re-run, rather than holding the job for hours.
+      - name: Make apt time out and retry stalled downloads
+        run: |
+          printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
+            | sudo tee /etc/apt/apt.conf.d/80-retries
+
       - uses: r-lib/actions/setup-r@v2
+        timeout-minutes: 15
         with:
           r-version: "4.6.0"
           use-public-rspm: true
@@ -58,6 +68,7 @@ jobs:
       # The package (compiled from source: it needs Rust), what the articles
       # use, and the docs tools.
       - uses: r-lib/actions/setup-r-dependencies@v2
+        timeout-minutes: 30
         with:
           working-directory: r-basemapper
           extra-packages: |

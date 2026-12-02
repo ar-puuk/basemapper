@@ -19,6 +19,20 @@ output of the code above them.
 
 ## Installation
 
+From [R-universe](https://ar-puuk.r-universe.dev/basemapper), with prebuilt
+binaries for Windows and macOS:
+
+```r
+install.packages("basemapper", repos = c("https://ar-puuk.r-universe.dev", "https://cloud.r-project.org"))
+
+# or with pak
+pak::repo_add("https://ar-puuk.r-universe.dev")
+pak::pak("basemapper")
+```
+
+Or from GitHub, which needs a [Rust toolchain](https://rustup.rs) (and Rtools
+on Windows):
+
 ```r
 # Any one of these installs the latest release; each compiles the Rust core.
 pak::pak("ar-puuk/basemapper/r-basemapper")

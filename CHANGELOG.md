@@ -7,14 +7,36 @@ for users of each package,
 in more words: [R](r-basemapper/NEWS.md) and
 [Python](py-basemapper/CHANGELOG.md).
 
-## v0.5.0
+## v0.5.1
 
-Tagged v0.5.0 when merged into `main`; until then on `dev`.
+Tagged v0.5.1 when merged into `main`; until then on `dev`.
+
+### Fixes
+
+- **ci:** time out and retry stalled apt downloads ([51102e0](https://github.com/ar-puuk/basemapper/commit/51102e09d9d426beec2099e866659136c8be65a6))
+
+### Documentation
+
+- changelog for v0.5.1 ([0ce7345](https://github.com/ar-puuk/basemapper/commit/0ce7345c06154218c115adfab8e798f62ff54923))
+- changelog after v0.5.0 ([fe5569b](https://github.com/ar-puuk/basemapper/commit/fe5569b54e54cb856060b2f15246fff9bbfe7aac))
+- **r-pkg:** R-universe binaries in the 0.5.0 news ([9fccf0d](https://github.com/ar-puuk/basemapper/commit/9fccf0d55023c822d2843dadae40903fa4829b79))
+- install from R-universe ([1421965](https://github.com/ar-puuk/basemapper/commit/142196595463246a5f296c1dec71e3b3f479d94c))
+
+### Maintenance
+
+- release 0.5.1 ([d5ee4f2](https://github.com/ar-puuk/basemapper/commit/d5ee4f29e9e03a0da631eb11afe284e2681fbb13))
+- remove build-r-importlib.ps1 ([ff19613](https://github.com/ar-puuk/basemapper/commit/ff1961314dfb73c3ef4e906635a4dde749b2bace))
+
+## [v0.5.0](https://github.com/ar-puuk/basemapper/releases/tag/v0.5.0) (2026-12-01): [#19](https://github.com/ar-puuk/basemapper/pull/19) Release v0.5.0: Windows on Arm, webR build, clean R CMD check
 
 ### Fixes
 
 - **core, r-pkg:** build for webR (wasm32-unknown-emscripten) ([012ed59](https://github.com/ar-puuk/basemapper/commit/012ed59c3f0b6af3716f5ffb621212279b212a84))
 - **r-pkg:** R-universe check warnings and Windows arm64 / wasm builds ([8f775c1](https://github.com/ar-puuk/basemapper/commit/8f775c11402c0f6bf0a4b21f59e3df09077eb321))
+
+### Documentation
+
+- changelog for v0.5.0 ([83c5974](https://github.com/ar-puuk/basemapper/commit/83c597434f70829eeeccea1758a3d057c54dd42e))
 
 ### Maintenance
 
