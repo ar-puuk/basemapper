@@ -77,7 +77,7 @@ pub fn plain_text(html: &str) -> String {
 async fn source_attribution(
     source: &Value,
     base: Option<&str>,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     auth: &crate::net::Auth,
 ) -> Option<String> {
     if let Some(a) = source["attribution"].as_str() {
@@ -99,7 +99,7 @@ async fn source_attribution(
 /// takes them), as plain text joined with `" | "`; empty when none is given.
 pub(crate) async fn attribution(
     styles: &[String],
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     auth_token: Option<&str>,
 ) -> Result<String, BasemapError> {
     let mut parts: Vec<String> = Vec::new();

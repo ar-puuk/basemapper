@@ -847,7 +847,7 @@ async fn replace_tiles(
     style: &str,
     kind: TileKind,
     tiles: &str,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
 ) -> Result<String, BasemapError> {
     let new = match crate::tile_style::vector_tile_server(tiles) {
         Some(base) => json!({"type": "vector", "url": base}),

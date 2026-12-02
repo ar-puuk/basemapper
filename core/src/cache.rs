@@ -139,12 +139,17 @@ fn prune_in_background() {
     if PRUNING.swap(true, Ordering::AcqRel) {
         return;
     }
-    std::thread::spawn(|| {
+    let run = || {
         if let Err(e) = prune() {
             log::debug!("tile cache: clean-up failed: {e}");
         }
         PRUNING.store(false, Ordering::Release);
-    });
+    };
+    // webR has no threads: clean up in place.
+    #[cfg(target_os = "emscripten")]
+    run();
+    #[cfg(not(target_os = "emscripten"))]
+    std::thread::spawn(run);
 }
 
 fn initial_dir() -> Option<PathBuf> {
@@ -205,7 +210,7 @@ fn path_in(dir: &Path, url: &str) -> PathBuf {
 /// remote http(s) only. A server on the local machine is often a
 /// development server whose data changes, and is fast anyway.
 pub(crate) fn cacheable(url: &str) -> bool {
-    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    let Ok(u) = url::Url::parse(url) else { return false };
     if !matches!(u.scheme(), "http" | "https") {
         return false;
     }
@@ -247,9 +252,8 @@ fn read_entry(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// How long the server lets a response be cached; `None` for not at all.
-pub(crate) fn ttl(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
-    use reqwest::header::{CACHE_CONTROL, EXPIRES};
-    if let Some(cc) = headers.get(CACHE_CONTROL).and_then(|v| v.to_str().ok()) {
+pub(crate) fn ttl(headers: &crate::net::Headers) -> Option<Duration> {
+    if let Some(cc) = headers.get("cache-control") {
         let cc = cc.to_ascii_lowercase();
         let directives: Vec<&str> = cc.split(',').map(str::trim).collect();
         if directives.iter().any(|d| matches!(*d, "no-store" | "no-cache" | "private")) {
@@ -259,7 +263,7 @@ pub(crate) fn ttl(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
             return age.trim_matches('"').parse::<u64>().ok().filter(|&s| s > 0).map(Duration::from_secs);
         }
     }
-    if let Some(expires) = headers.get(EXPIRES).and_then(|v| v.to_str().ok()) {
+    if let Some(expires) = headers.get("expires") {
         let at = httpdate::parse_http_date(expires).ok()?;
         return at.duration_since(SystemTime::now()).ok().filter(|d| !d.is_zero());
     }
@@ -267,7 +271,7 @@ pub(crate) fn ttl(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
 }
 
 /// Store a fetched tile, if the server allows caching it.
-pub(crate) fn put(url: &str, headers: &reqwest::header::HeaderMap, body: &[u8]) {
+pub(crate) fn put(url: &str, headers: &crate::net::Headers, body: &[u8]) {
     let (Some(dir), Some(ttl)) = (dir(), ttl(headers)) else { return };
     if !cacheable(url) {
         return;
@@ -295,14 +299,13 @@ fn write_entry(path: &Path, expires: u64, body: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reqwest::header::{HeaderMap, HeaderValue, CACHE_CONTROL, EXPIRES};
+    use crate::net::Headers;
 
-    fn headers(pairs: &[(reqwest::header::HeaderName, &str)]) -> HeaderMap {
-        let mut h = HeaderMap::new();
-        for (k, v) in pairs {
-            h.insert(k.clone(), HeaderValue::from_str(v).unwrap());
-        }
-        h
+    const CACHE_CONTROL: &str = "Cache-Control";
+    const EXPIRES: &str = "Expires";
+
+    fn headers(pairs: &[(&str, &str)]) -> Headers {
+        Headers::new(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())))
     }
 
     #[test]

@@ -66,6 +66,8 @@ tile_cache <- function(dir = NULL, clear = FALSE, max_size = NULL) {
 }
 
 .onLoad <- function(libname, pkgname) {
+  # webR: downloads go through R (see webr.R); does nothing elsewhere.
+  call_core("wrap__init_host_fetch")
   ns <- asNamespace(pkgname)
   names <- as.character(from_json(call_core("wrap__list_providers_raw", ""))$name)
   assign("providers", stats::setNames(as.list(names), names), envir = ns)

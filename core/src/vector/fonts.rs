@@ -280,7 +280,7 @@ impl SvgFonts {
     /// Assign every recorded character to the first font of its stack that
     /// has it, looking up fallback fonts (e.g. CJK) only when a character
     /// needs them. Call before [`SvgFonts::font_face_css`].
-    pub async fn finish(&mut self, client: &reqwest::Client, opts: &SvgOptions) {
+    pub(crate) async fn finish(&mut self, client: &crate::net::Client, opts: &SvgOptions) {
         let texts = std::mem::take(&mut *self.texts.lock().unwrap());
         let mut used = vec![BTreeSet::new(); self.faces.len()];
         for (stack, text) in texts {
@@ -377,7 +377,7 @@ pub fn subset_for_fixture(data: &[u8], chars: &str) -> Vec<u8> {
 static FOUND: Lazy<Mutex<HashMap<(String, u16, bool), Option<Arc<Vec<u8>>>>>> = Lazy::new(Default::default);
 
 /// Resolve the fonts of the given font stacks.
-pub async fn resolve(client: &reqwest::Client, stacks: &[String], opts: &SvgOptions) -> SvgFonts {
+pub(crate) async fn resolve(client: &crate::net::Client, stacks: &[String], opts: &SvgOptions) -> SvgFonts {
     let mut fonts = SvgFonts { by_name: opts.embed_fonts == FontEmbed::None, ..Default::default() };
     let mut key_index: HashMap<(String, u16, bool), usize> = HashMap::new();
     let mut pending: Vec<bool> = Vec::new();
@@ -412,7 +412,7 @@ pub async fn resolve(client: &reqwest::Client, stacks: &[String], opts: &SvgOpti
     fonts
 }
 
-async fn find_font(client: &reqwest::Client, family: &str, weight: u16, italic: bool, opts: &SvgOptions) -> Option<Arc<Vec<u8>>> {
+async fn find_font(client: &crate::net::Client, family: &str, weight: u16, italic: bool, opts: &SvgOptions) -> Option<Arc<Vec<u8>>> {
     let key = (family.to_owned(), weight, italic);
     if let Some(hit) = FOUND.lock().unwrap().get(&key) {
         return hit.clone();
@@ -493,7 +493,7 @@ fn cache_path(family: &str, weight: u16, italic: bool) -> Option<PathBuf> {
 }
 
 /// The TrueType file for a family/weight/style from Google Fonts (cached).
-async fn download(client: &reqwest::Client, family: &str, weight: u16, italic: bool) -> Option<Vec<u8>> {
+async fn download(client: &crate::net::Client, family: &str, weight: u16, italic: bool) -> Option<Vec<u8>> {
     let g = google_family(family)?;
     let fam = g.replace(' ', "+");
     let urls = [
@@ -501,21 +501,21 @@ async fn download(client: &reqwest::Client, family: &str, weight: u16, italic: b
         format!("https://fonts.googleapis.com/css2?family={fam}"),
     ];
     for css_url in urls {
-        let Ok(resp) = client.get(&css_url).header("User-Agent", "basemapper").send().await else { continue };
-        if !resp.status().is_success() {
+        let ua = [("User-Agent", "basemapper")];
+        let Ok(resp) = client.get(&css_url, &ua, None, crate::net::limit::ASSET).await else { continue };
+        if !resp.is_success() {
             continue;
         }
-        let Ok(css) = crate::net::read_limited(resp, crate::net::limit::ASSET).await else { continue };
-        let css = String::from_utf8_lossy(&css);
+        let css = String::from_utf8_lossy(&resp.body);
         let Some(start) = css.find("url(") else { continue };
         let rest = &css[start + 4..];
         let Some(end) = rest.find(')') else { continue };
         let font_url = rest[..end].trim_matches(|c| c == '\'' || c == '"');
-        let Ok(r) = client.get(font_url).send().await else { continue };
-        if !r.status().is_success() {
+        let Ok(r) = client.get(font_url, &[], None, crate::net::limit::ASSET).await else { continue };
+        if !r.is_success() {
             continue;
         }
-        let Ok(bytes) = crate::net::read_limited(r, crate::net::limit::ASSET).await else { continue };
+        let bytes = r.body;
         if Face::parse(&bytes).is_none() {
             continue;
         }
@@ -575,7 +575,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fonts");
         let opts = SvgOptions { text: SvgText::Editable, embed_fonts: FontEmbed::Subset, font_dirs: vec![dir], download_fonts: false };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let client = reqwest::Client::new();
+        let client = crate::net::Client::new(std::time::Duration::from_secs(30)).unwrap();
         let stack = "Open Sans Bold,Arial Unicode MS Bold".to_owned();
         let mut fonts = rt.block_on(resolve(&client, &[stack.clone()], &opts));
         assert!(fonts.faces[0].data.is_some(), "Open Sans Bold found in the fixture folder");
