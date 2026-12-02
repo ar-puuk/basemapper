@@ -11,8 +11,13 @@ in more words: [R](r-basemapper/NEWS.md) and
 
 Tagged v0.5.1 when merged into `main`; until then on `dev`.
 
+### Fixes
+
+- **ci:** time out and retry stalled apt downloads ([51102e0](https://github.com/ar-puuk/basemapper/commit/51102e09d9d426beec2099e866659136c8be65a6))
+
 ### Documentation
 
+- changelog for v0.5.1 ([0ce7345](https://github.com/ar-puuk/basemapper/commit/0ce7345c06154218c115adfab8e798f62ff54923))
 - changelog after v0.5.0 ([fe5569b](https://github.com/ar-puuk/basemapper/commit/fe5569b54e54cb856060b2f15246fff9bbfe7aac))
 - **r-pkg:** R-universe binaries in the 0.5.0 news ([9fccf0d](https://github.com/ar-puuk/basemapper/commit/9fccf0d55023c822d2843dadae40903fa4829b79))
 - install from R-universe ([1421965](https://github.com/ar-puuk/basemapper/commit/142196595463246a5f296c1dec71e3b3f479d94c))
