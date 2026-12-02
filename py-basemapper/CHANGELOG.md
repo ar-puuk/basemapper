@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 (2026-12-01)
+
+No changes to the Python package. The release fixes the R package under
+webR; the shared Rust core is unchanged.
+
 ## 0.5.1 (2026-12-01)
 
 No changes to the Python package (released with the R package's
