@@ -1,0 +1,33 @@
+name: R-universe
+
+# Runs R-universe's own build-and-check matrix (Linux, macOS, Windows
+# x86_64 and arm64, webR/wasm) on a branch, before it reaches main and
+# ar-puuk.r-universe.dev.  Only when the R package's build changes: the
+# matrix is about fifteen jobs.
+
+on:
+  pull_request:
+    paths:
+      - 'r-basemapper/src/**'
+      - 'r-basemapper/configure*'
+      - 'r-basemapper/Cargo.*'
+      - 'r-basemapper/DESCRIPTION'
+      - 'core/Cargo.toml'
+      - '.github/workflows/r-universe.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: r-universe-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: R-universe
+    uses: r-universe-org/workflows/.github/workflows/build.yml@v3
+    with:
+      universe: ar-puuk
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      subdir: r-basemapper

@@ -39,7 +39,7 @@ itself, which a basemap does not have: \code{alpha} (fade it) or
 
 So \code{+ basemap("OpenFreeMap.Liberty", zoom = 8)} and
 \code{+ geom_basemap("OpenFreeMap.Liberty", zoom = 8)} are the same plot; only
-\code{alpha} and \code{attribution} need \code{geom_basemap()}. In {tmap},
+\code{alpha} and \code{attribution} need \code{geom_basemap()}. In tmap,
 \code{\link[=tm_basemap]{tm_basemap()}} takes all of these.
 
 The plot gives the extent (the panel's limits), the CRS

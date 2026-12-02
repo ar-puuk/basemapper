@@ -166,7 +166,7 @@ last_rendering <- function() {
 #'
 #' So `+ basemap("OpenFreeMap.Liberty", zoom = 8)` and
 #' `+ geom_basemap("OpenFreeMap.Liberty", zoom = 8)` are the same plot; only
-#' `alpha` and `attribution` need `geom_basemap()`. In {tmap},
+#' `alpha` and `attribution` need `geom_basemap()`. In tmap,
 #' [tm_basemap()] takes all of these.
 #'
 #' The plot gives the extent (the panel's limits), the CRS
