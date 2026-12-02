@@ -80,3 +80,6 @@ site/
 
 # great-docs' execution cache (the Python guide runs on every build)
 py-basemapper/_freeze/
+
+# webR check output (tools/webr-check)
+tools/webr-check/out/

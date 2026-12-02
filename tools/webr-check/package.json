@@ -1,0 +1,12 @@
+{
+  "name": "basemapper-webr-check",
+  "private": true,
+  "description": "Checks basemapper's webR build in a real browser: it loads, downloads, renders and reports errors",
+  "type": "module",
+  "scripts": {
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}

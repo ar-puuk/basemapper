@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>basemapper webR check</title></head>
+<body>
+<h1>basemapper webR check</h1>
+<pre id="out"></pre>
+<script type="module">
+// Run by check.mjs. Installs basemapper in webR and checks that it loads,
+// downloads, renders and reports errors. Query parameters: `webr` (the
+// webR base URL), `repo` (a repository to install from first; R-universe
+// and the webR repository follow).
+const params = new URLSearchParams(location.search);
+const webrBase = params.get('webr') || 'https://webr.r-wasm.org/latest/';
+const localRepo = params.get('repo');
+
+const out = document.getElementById('out');
+const log = (m) => { console.log(m); out.textContent += m + '\n'; };
+const results = { r: null, steps: [], png: {}, osm: null };
+window.__results = results;
+
+const { WebR, ChannelType } = await import(webrBase + 'webr.mjs');
+const webR = new WebR({ baseUrl: webrBase, channelType: ChannelType.PostMessage });
+await webR.init();
+const shelter = await new webR.Shelter();
+
+// What bypasses R's capture (Rust's stderr, a panic and abort) arrives on
+// webR's output queue.
+const queue = [];
+(async () => {
+  for (;;) {
+    const m = await webR.read();
+    if (m.type === 'stderr') { queue.push(m.data); log(`[stderr] ${m.data}`); }
+  }
+})();
+
+// Run R code; a step passes when it does not error (the checks are
+// stopifnot() calls in the code). webR prints an uncaught R error rather
+// than raising it here, so the step catches its own and marks it; what is
+// raised here is webR failing (an abort).
+const MARK = '__webr_check_error__ ';
+async function step(label, code, { required = true } = {}) {
+  const t0 = performance.now();
+  let ok = true, text = '';
+  const wrapped = `tryCatch({\n${code}\n}, error = function(e) cat("\\n${MARK}", conditionMessage(e), sep = ""))`;
+  try {
+    const res = await shelter.captureR(wrapped, { withAutoprint: true, captureStreams: true, captureConditions: false });
+    text = res.output.filter((o) => o.type === 'stdout' || o.type === 'stderr').map((o) => o.data).join('\n');
+    if (text.includes(MARK)) {
+      ok = false;
+      text = text.replace(MARK, 'Error: ');
+    }
+  } catch (e) {
+    ok = false;
+    text = `webR failed: ${e.message}`;
+  }
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  log(`${ok ? 'PASS' : 'FAIL'}  ${label} (${secs} s)${text ? '\n      ' + text.replace(/\n/g, '\n      ') : ''}`);
+  results.steps.push({ label, ok, required, secs, text });
+  return ok;
+}
+
+async function keepPng(name) {
+  try {
+    const bytes = await webR.FS.readFile(`/tmp/${name}.png`);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    results.png[name] = btoa(bin);
+  } catch { /* the step failed before writing it */ }
+}
+
+// A rendering's size, zoom and number of distinct colours (a blank or
+// error-page map has few).
+const summarise = (name, minColours) => `
+  colours <- nrow(unique(matrix(as.integer(r$pixels), ncol = 4, byrow = TRUE)))
+  cat(sprintf("%d x %d px, zoom %.2f, %d distinct colours", r$width, r$height, r$zoom, colours))
+  write_png(r, "/tmp/${name}.png")
+  stopifnot(r$width == 512, r$height == 384, colours >= ${minColours})`;
+
+try {
+  results.r = await webR.evalRString('paste0(R.version$major, ".", sub("[.].*", "", R.version$minor))');
+  const repos = [localRepo, 'https://ar-puuk.r-universe.dev', 'https://repo.r-wasm.org'].filter(Boolean);
+  const installed = await step(`install basemapper (${localRepo ? 'local build' : 'R-universe'}), webR R ${results.r}`,
+    `webr::install("basemapper", repos = ${JSON.stringify(repos).replace('[', 'c(').replace(/]$/, ')')}, quiet = TRUE)`);
+  if (installed && await step('library(basemapper)',
+      'suppressPackageStartupMessages(library(basemapper)); cat("basemapper", format(packageVersion("basemapper")))')) {
+    await step('download bridge: status, final URL and headers',
+      `d <- jsonlite::fromJSON(basemapper:::call_core("wrap__host_fetch_raw", "https://tiles.openfreemap.org/styles/liberty", character(), character()))
+       cat(sprintf("HTTP %d, %d headers, %d bytes", d$status, d$headers, d$bytes))
+       stopifnot(d$status == 200, d$headers > 0, d$bytes > 1000)`);
+    if (await step('vector render: OpenFreeMap.Liberty (style, tiles, glyphs, sprites)',
+        `r <- render(basemap("OpenFreeMap.Liberty", center = c(-111.8887, 40.7556), zoom = 12, width = 512, height = 384)); ${summarise('vector', 500)}`)) {
+      await keepPng('vector');
+    }
+    if (await step('raster render: Esri.WorldImagery',
+        `r <- render(basemap("Esri.WorldImagery", center = c(-111.8887, 40.7556), zoom = 12, width = 512, height = 384)); ${summarise('raster', 5000)}`)) {
+      await keepPng('raster');
+    }
+    await step('SVG render: OpenFreeMap.Positron',
+      `f <- tempfile(fileext = ".svg")
+       render_svg(basemap("OpenFreeMap.Positron", center = c(-111.8887, 40.7556), zoom = 13, width = 400, height = 300), f)
+       n <- lengths(regmatches(x <- paste(readLines(f, warn = FALSE), collapse = ""), gregexpr("<path", x)))
+       cat(n, "paths"); stopifnot(n > 1000)`);
+    await step('a bad argument is a classed R error',
+      `e <- tryCatch(basemap("OpenFreeMap.Liberty", center = c(-111.89, 40.76), zoom = 99), error = identity)
+       cat(conditionMessage(e)); stopifnot(inherits(e, "basemapper_validation_error"))`);
+    await step('an unreachable style is a classed R error',
+      `e <- tryCatch(render(basemap("https://example.invalid/style.json", center = c(0, 0), zoom = 2, width = 64, height = 64)), error = identity)
+       cat(conditionMessage(e)); stopifnot(inherits(e, "basemapper_error"))`);
+    await step('failed tiles are a note, not drawn',
+      `r <- render(basemap("https://tiles.openfreemap.org/no/such/{z}/{x}/{y}.png", center = c(-111.89, 40.76), zoom = 12, width = 256, height = 256))
+       cat(r$notes$message, sep = "\\n"); stopifnot(any(r$notes$level == "problem"))`);
+    await step('R is still running', 'stopifnot(1 + 1 == 2); cat("yes")');
+
+    // OpenStreetMap's tile servers answer a browser request with no Referer
+    // with HTTP 200 and an "Access blocked" image, which no client can tell
+    // from a tile, except that it is not cacheable. webR loaded from another
+    // origin sends no Referer (its worker runs from a blob: URL). Reported,
+    // not checked.
+    results.osm = JSON.parse(await webR.evalRString(`
+      d <- basemapper:::xhr_fetch("https://tile.openstreetmap.org/12/785/1552.png", character(), character())
+      cc <- sub("^[^:]*:\\\\s*", "", grep("^cache-control:", d[[3]], ignore.case = TRUE, value = TRUE))
+      as.character(jsonlite::toJSON(list(status = d[[1]], bytes = length(d[[4]]), cache_control = if (length(cc)) cc else ""), auto_unbox = TRUE))`));
+    // The same tile from the page's main thread, which sends a Referer
+    // (webR's worker sends none).
+    try {
+      const r = await fetch('https://tile.openstreetmap.org/12/785/1552.png?main-thread');
+      const body = await r.arrayBuffer();
+      results.osm_main = { status: r.status, bytes: body.byteLength, cache_control: r.headers.get('cache-control') ?? '' };
+    } catch (e) {
+      results.osm_main = { status: 0, bytes: 0, cache_control: '', error: e.message };
+    }
+  }
+} catch (e) {
+  log('ERROR ' + e.message);
+  results.steps.push({ label: 'the check page itself', ok: false, required: true, text: e.message });
+}
+results.queue = queue;
+log('DONE');
+window.__done = true;
+</script>
+</body>
+</html>

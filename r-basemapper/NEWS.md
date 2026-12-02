@@ -19,6 +19,14 @@
     synchronous `XMLHttpRequest`, with the real status, the URL after
     redirects, and the response headers (so cache lifetimes are kept too).
 
+- **webR and OpenStreetMap:** OSM's standard tiles (`OpenStreetMap.*`)
+  work under webR only when the page serves webR from its own origin. webR
+  loaded from its CDN runs from a `blob:` URL and sends no `Referer`, and
+  OSM answers that with an "Access blocked" image, which no client can tell
+  from a tile. Other providers work either way.
+  `tools/webr-check/` in the repository checks the webR build in a real
+  browser (#25).
+
 # basemapper 0.5.1
 
 ## Installation
