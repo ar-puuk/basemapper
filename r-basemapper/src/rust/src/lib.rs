@@ -14,17 +14,13 @@
 //! toolchain), and JSON is as fast for these small values.
 use basemapper_core::view::{self, CrsFrame};
 use basemapper_core::{
-    providers, Basemap, BasemapError, Context, Device, FetchOptions, FontEmbed, Keep, Mesh, Note, OnError, Panel,
-    PanelCrs, Rendering, Shape, Source, Style, SvgOptions, SvgText, TileKind, TileStyleOptions, Units, View,
-    ViewInputs, Warp,
+    providers, Basemap, BasemapError, Context, Device, FetchOptions, FontEmbed, Keep, Mesh, Note,
+    OnError, Panel, PanelCrs, Rendering, Shape, Source, Style, SvgOptions, SvgText, TileKind,
+    TileStyleOptions, Units, View, ViewInputs, Warp,
 };
 use extendr_api::prelude::*;
 use extendr_api::Result;
 use serde_json::{json, Value};
-
-thread_local! {
-    static QUIET_PANIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 
@@ -41,24 +37,23 @@ fn core_err(e: BasemapError) -> extendr_api::Error {
 /// An error for R, its message prefixed with its kind (`[network] ...`):
 /// the R side raises it as a condition of class `basemapper_<kind>_error`
 /// (see `call_core()` in R/errors.R).
-///
-/// extendr raises a returned `Err` as a panic that it catches and turns
-/// into an R error; the default panic hook would also print "thread
-/// panicked at ..." to the console. Errors made here mark the next panic on
-/// this thread as expected, which the hook then keeps quiet; real panics
-/// still print.
 fn kind_err(kind: &str, e: impl std::fmt::Display) -> extendr_api::Error {
-    static HOOK: std::sync::Once = std::sync::Once::new();
-    HOOK.call_once(|| {
-        let default = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            if !QUIET_PANIC.with(|q| q.replace(false)) {
-                default(info);
-            }
-        }));
-    });
-    QUIET_PANIC.with(|q| q.set(true));
     extendr_api::Error::Other(format!("[{kind}] {e}"))
+}
+
+/// What an exported function hands R: its value, or its error as a
+/// one-element unnamed list (no exported function returns a list), which
+/// `call_core()` raises.
+///
+/// Returned, never raised: extendr raises a returned `Err` as an R error,
+/// a longjmp out of Rust, and under webR (emscripten) that unwinds through
+/// Rust frames that cannot unwind and aborts R (#23).
+fn to_r<T: Into<Robj>>(r: Result<T>) -> Robj {
+    match r {
+        Ok(v) => v.into(),
+        Err(extendr_api::Error::Other(msg)) => List::from_values([msg]).into(),
+        Err(e) => List::from_values([kind_err("render", e).to_string()]).into(),
+    }
 }
 
 // ── Reading values ───────────────────────────────────────────────────────────
@@ -81,17 +76,34 @@ fn scalar(v: &Value) -> Option<&Value> {
 }
 
 fn num(v: &Value, key: &str) -> Result<Option<f64>> {
-    item(v, key).map(|x| scalar(x).and_then(Value::as_f64).ok_or_else(|| err(format!("{key} must be a number")))).transpose()
+    item(v, key)
+        .map(|x| {
+            scalar(x)
+                .and_then(Value::as_f64)
+                .ok_or_else(|| err(format!("{key} must be a number")))
+        })
+        .transpose()
 }
 
 fn string(v: &Value, key: &str) -> Result<Option<String>> {
     item(v, key)
-        .map(|x| scalar(x).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| err(format!("{key} must be a string"))))
+        .map(|x| {
+            scalar(x)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| err(format!("{key} must be a string")))
+        })
         .transpose()
 }
 
 fn flag(v: &Value, key: &str) -> Result<Option<bool>> {
-    item(v, key).map(|x| scalar(x).and_then(Value::as_bool).ok_or_else(|| err(format!("{key} must be TRUE or FALSE")))).transpose()
+    item(v, key)
+        .map(|x| {
+            scalar(x)
+                .and_then(Value::as_bool)
+                .ok_or_else(|| err(format!("{key} must be TRUE or FALSE")))
+        })
+        .transpose()
 }
 
 /// Strings: one (R's auto-unboxed length-one vector) or an array.
@@ -100,7 +112,11 @@ fn strings(v: &Value, key: &str) -> Result<Option<Vec<String>>> {
     match item(v, key) {
         None => Ok(None),
         Some(Value::String(s)) => Ok(Some(vec![s.clone()])),
-        Some(Value::Array(a)) => a.iter().map(|x| x.as_str().map(str::to_owned).ok_or_else(bad)).collect::<Result<_>>().map(Some),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| x.as_str().map(str::to_owned).ok_or_else(bad))
+            .collect::<Result<_>>()
+            .map(Some),
         Some(_) => Err(bad()),
     }
 }
@@ -109,7 +125,11 @@ fn nums(v: &Value, key: &str) -> Result<Option<Vec<f64>>> {
     let bad = || err(format!("{key} must be numbers"));
     match item(v, key) {
         None => Ok(None),
-        Some(Value::Array(a)) => a.iter().map(|x| x.as_f64().ok_or_else(bad)).collect::<Result<_>>().map(Some),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| x.as_f64().ok_or_else(bad))
+            .collect::<Result<_>>()
+            .map(Some),
         Some(x) => x.as_f64().map(|n| Some(vec![n])).ok_or_else(bad),
     }
 }
@@ -130,7 +150,14 @@ fn four(v: Vec<f64>, what: &str) -> Result<[f64; 4]> {
 }
 
 fn small(v: Option<f64>, what: &str) -> Result<Option<u8>> {
-    v.map(|x| if (0.0..=255.0).contains(&x) { Ok(x as u8) } else { Err(err(format!("{what} out of range"))) }).transpose()
+    v.map(|x| {
+        if (0.0..=255.0).contains(&x) {
+            Ok(x as u8)
+        } else {
+            Err(err(format!("{what} out of range")))
+        }
+    })
+    .transpose()
 }
 
 fn kind_of(s: Option<String>) -> Result<Option<TileKind>> {
@@ -144,12 +171,15 @@ fn style_of(spec: &Value) -> Result<Style> {
     let kind = string(src, "kind")?.unwrap_or_else(|| "auto".into());
     let source = match kind.as_str() {
         "auto" => Source::from(required(string(src, "value")?, "the style")?),
-        "provider" => {
-            Source::provider(required(string(src, "name")?, "provider(name)")?, kind_of(string(src, "form")?)?, string(src, "tiles")?)
-        }
+        "provider" => Source::provider(
+            required(string(src, "name")?, "provider(name)")?,
+            kind_of(string(src, "form")?)?,
+            string(src, "tiles")?,
+        ),
         "tiles" => {
             let paint: serde_json::Map<String, Value> = match string(src, "paint")? {
-                Some(json) => serde_json::from_str(&json).map_err(|e| err(format!("paint must be a named list: {e}")))?,
+                Some(json) => serde_json::from_str(&json)
+                    .map_err(|e| err(format!("paint must be a named list: {e}")))?,
                 None => serde_json::Map::new(),
             };
             Source::tiles(
@@ -167,8 +197,19 @@ fn style_of(spec: &Value) -> Result<Style> {
             )
         }
         "wms" => {
-            let mut s = Source::wms(required(string(src, "url")?, "wms(url)")?, required(string(src, "layers")?, "wms(layers)")?);
-            if let Source::Wms { styles, version, format, transparent, extra, .. } = &mut s {
+            let mut s = Source::wms(
+                required(string(src, "url")?, "wms(url)")?,
+                required(string(src, "layers")?, "wms(layers)")?,
+            );
+            if let Source::Wms {
+                styles,
+                version,
+                format,
+                transparent,
+                extra,
+                ..
+            } = &mut s
+            {
                 if let Some(v) = string(src, "styles")? {
                     *styles = v;
                 }
@@ -186,8 +227,19 @@ fn style_of(spec: &Value) -> Result<Style> {
             s
         }
         "wmts" => {
-            let mut s = Source::wmts(required(string(src, "url")?, "wmts(url)")?, required(string(src, "layer")?, "wmts(layer)")?);
-            if let Source::Wmts { tilematrixset, format, style, version, extra, .. } = &mut s {
+            let mut s = Source::wmts(
+                required(string(src, "url")?, "wmts(url)")?,
+                required(string(src, "layer")?, "wmts(layer)")?,
+            );
+            if let Source::Wmts {
+                tilematrixset,
+                format,
+                style,
+                version,
+                extra,
+                ..
+            } = &mut s
+            {
                 if let Some(v) = string(src, "tilematrixset")? {
                     *tilematrixset = v;
                 }
@@ -222,7 +274,9 @@ fn style_of(spec: &Value) -> Result<Style> {
 
 fn styles_of(json: &str) -> Result<Vec<Style>> {
     let specs = parse(json, "styles")?;
-    let specs = specs.as_array().ok_or_else(|| err("styles must be a list"))?;
+    let specs = specs
+        .as_array()
+        .ok_or_else(|| err("styles must be a list"))?;
     if specs.is_empty() {
         return Err(err("a basemap needs at least one style"));
     }
@@ -246,7 +300,8 @@ fn inputs_of(json: &str) -> Result<ViewInputs> {
     }
     match (num(&l, "width")?, num(&l, "height")?) {
         (Some(w), Some(h)) => {
-            let units = Units::parse(&string(&l, "units")?.unwrap_or_else(|| "px".into())).map_err(core_err)?;
+            let units = Units::parse(&string(&l, "units")?.unwrap_or_else(|| "px".into()))
+                .map_err(core_err)?;
             v = v.size(w, h, units);
         }
         (None, None) => {}
@@ -286,14 +341,30 @@ fn fetch_of(json: &str) -> Result<FetchOptions> {
 /// A clip, flat: each polygon's ring count, each ring's point count, the
 /// points' x and y (in rings order), and the side kept. No clip when
 /// `keep` is empty.
-fn clip_of(keep: &str, rings_per_polygon: &[i32], points_per_ring: &[i32], x: &[f64], y: &[f64]) -> Result<Option<Shape>> {
+fn clip_of(
+    keep: &str,
+    rings_per_polygon: &[i32],
+    points_per_ring: &[i32],
+    x: &[f64],
+    y: &[f64],
+) -> Result<Option<Shape>> {
     let keep = match keep {
         "" => return Ok(None),
         "inside" => Keep::Inside,
         "outside" => Keep::Outside,
-        other => return Err(err(format!("clip keep must be \"inside\" or \"outside\", not {other:?}"))),
+        other => {
+            return Err(err(format!(
+                "clip keep must be \"inside\" or \"outside\", not {other:?}"
+            )))
+        }
     };
-    if x.len() != y.len() || points_per_ring.iter().map(|&n| n.max(0) as usize).sum::<usize>() != x.len() {
+    if x.len() != y.len()
+        || points_per_ring
+            .iter()
+            .map(|&n| n.max(0) as usize)
+            .sum::<usize>()
+            != x.len()
+    {
         return Err(err("the clip's ring sizes do not match its points"));
     }
     let mut rings = points_per_ring.iter();
@@ -302,7 +373,10 @@ fn clip_of(keep: &str, rings_per_polygon: &[i32], points_per_ring: &[i32], x: &[
     for &n_rings in rings_per_polygon {
         let mut polygon = Vec::with_capacity(n_rings.max(0) as usize);
         for _ in 0..n_rings {
-            let n = *rings.next().ok_or_else(|| err("the clip has fewer rings than its polygons say"))? as usize;
+            let n = *rings
+                .next()
+                .ok_or_else(|| err("the clip has fewer rings than its polygons say"))?
+                as usize;
             polygon.push((at..at + n).map(|i| (x[i], y[i])).collect());
             at += n;
         }
@@ -320,7 +394,13 @@ fn mesh_of(nx: i32, ny: i32, x: Vec<f64>, y: Vec<f64>) -> Result<Option<Mesh>> {
     if x.len() != y.len() {
         return Err(err("the mesh's x and y differ in length"));
     }
-    Mesh::new(nx as usize, ny.max(0) as usize, x.into_iter().zip(y).collect()).map(Some).map_err(core_err)
+    Mesh::new(
+        nx as usize,
+        ny.max(0) as usize,
+        x.into_iter().zip(y).collect(),
+    )
+    .map(Some)
+    .map_err(core_err)
 }
 
 fn frame_of(json: &str) -> Result<Option<CrsFrame>> {
@@ -330,8 +410,14 @@ fn frame_of(json: &str) -> Result<Option<CrsFrame>> {
     let f = parse(json, "a CRS frame")?;
     CrsFrame::new(
         required(string(&f, "name")?, "the frame's CRS name")?,
-        pair(required(nums(&f, "origin")?, "the frame's origin")?, "origin")?,
-        pair(required(nums(&f, "origin_3857")?, "the frame's Web Mercator origin")?, "origin_3857")?,
+        pair(
+            required(nums(&f, "origin")?, "the frame's origin")?,
+            "origin",
+        )?,
+        pair(
+            required(nums(&f, "origin_3857")?, "the frame's Web Mercator origin")?,
+            "origin_3857",
+        )?,
         required(num(&f, "scale")?, "the frame's scale")?,
     )
     .map(Some)
@@ -347,18 +433,31 @@ fn panel_of(json: &str, mesh: Option<Mesh>) -> Result<Option<Panel>> {
     let crs = match name.as_str() {
         "EPSG:3857" => PanelCrs::WebMercator,
         "EPSG:4326" => PanelCrs::LonLat,
-        _ => PanelCrs::Other { name: name.clone(), mesh: mesh.ok_or_else(|| err(format!("a panel in {name} needs a mesh")))? },
+        _ => PanelCrs::Other {
+            name: name.clone(),
+            mesh: mesh.ok_or_else(|| err(format!("a panel in {name} needs a mesh")))?,
+        },
     };
     let d = required(item(&p, "device"), "the panel's device")?;
     let device = match string(d, "kind")?.as_deref() {
-        Some("screen") => Device::Screen { pixel_ratio: num(d, "pixel_ratio")?.unwrap_or(1.0) },
-        Some("raster_export") => Device::RasterExport { dpi: required(num(d, "dpi")?, "a raster export's dpi")? },
+        Some("screen") => Device::Screen {
+            pixel_ratio: num(d, "pixel_ratio")?.unwrap_or(1.0),
+        },
+        Some("raster_export") => Device::RasterExport {
+            dpi: required(num(d, "dpi")?, "a raster export's dpi")?,
+        },
         Some("vector_export") => Device::VectorExport,
         other => return Err(err(format!("unknown device kind {other:?}"))),
     };
-    let (w, h) = pair(required(nums(&p, "px")?, "the panel's size")?, "the panel's size")?;
+    let (w, h) = pair(
+        required(nums(&p, "px")?, "the panel's size")?,
+        "the panel's size",
+    )?;
     Panel::new(
-        four(required(nums(&p, "limits")?, "the panel's limits")?, "limits")?,
+        four(
+            required(nums(&p, "limits")?, "the panel's limits")?,
+            "limits",
+        )?,
         crs,
         (w.round().max(1.0) as u32, h.round().max(1.0) as u32),
         device,
@@ -435,31 +534,42 @@ fn svg_options(text: &str, embed_fonts: &str, font_dirs: Vec<String>) -> Result<
 
 /// Check a style spec (its source and filters) without fetching anything.
 #[extendr]
-fn check_style_raw(spec: &str) -> Result<bool> {
-    style_of(&parse(spec, "a style")?).map(|_| true)
+fn check_style_raw(spec: &str) -> Robj {
+    to_r((|| -> Result<bool> {
+        style_of(&parse(spec, "a style")?).map(|_| true)
+    })())
 }
 
 /// Resolve a standalone view: Web Mercator, or with a `frame` (JSON, ""
 /// for none) a map in that frame's CRS (then also `crs_bounds`).
 #[extendr]
-fn resolve_raw(inputs: &str, frame: &str) -> Result<String> {
-    let inputs = inputs_of(inputs)?;
-    match frame_of(frame)? {
-        None => Ok(view_json(&view::resolve(&inputs, &Context::Standalone).map_err(core_err)?, None, None)),
-        Some(f) => {
-            let (v, crs_bounds) = view::resolve_in_crs(&inputs, &f).map_err(core_err)?;
-            Ok(view_json(&v, Some(crs_bounds), None))
+fn resolve_raw(inputs: &str, frame: &str) -> Robj {
+    to_r((|| -> Result<String> {
+        let inputs = inputs_of(inputs)?;
+        match frame_of(frame)? {
+            None => Ok(view_json(
+                &view::resolve(&inputs, &Context::Standalone).map_err(core_err)?,
+                None,
+                None,
+            )),
+            Some(f) => {
+                let (v, crs_bounds) = view::resolve_in_crs(&inputs, &f).map_err(core_err)?;
+                Ok(view_json(&v, Some(crs_bounds), None))
+            }
         }
-    }
+    })())
 }
 
 /// The view for a plot `panel` (and its mesh, for a CRS other than Web
 /// Mercator and lon/lat; `nx` 0 for none).
 #[extendr]
-fn plan_raw(inputs: &str, panel: &str, nx: i32, ny: i32, mx: Vec<f64>, my: Vec<f64>) -> Result<String> {
-    let p = panel_of(panel, mesh_of(nx, ny, mx, my)?)?.ok_or_else(|| err("a panel is required"))?;
-    let (v, warp) = basemapper_core::plot::plan(&p, &inputs_of(inputs)?).map_err(core_err)?;
-    Ok(view_json(&v, None, warp.map(|w| (w.crs.clone(), w.bounds))))
+fn plan_raw(inputs: &str, panel: &str, nx: i32, ny: i32, mx: Vec<f64>, my: Vec<f64>) -> Robj {
+    to_r((|| -> Result<String> {
+        let p =
+            panel_of(panel, mesh_of(nx, ny, mx, my)?)?.ok_or_else(|| err("a panel is required"))?;
+        let (v, warp) = basemapper_core::plot::plan(&p, &inputs_of(inputs)?).map_err(core_err)?;
+        Ok(view_json(&v, None, warp.map(|w| (w.crs.clone(), w.bounds))))
+    })())
 }
 
 /// Render: standalone in Web Mercator; with a `frame` and its mesh, in the
@@ -483,23 +593,27 @@ fn render_raw(
     mx: Vec<f64>,
     my: Vec<f64>,
     panel: &str,
-) -> Result<Robj> {
-    let mut m = Basemap::stack(styles_of(styles)?).with_inputs(inputs_of(inputs)?).fetch(fetch_of(fetch)?);
-    if let Some(c) = clip_of(clip_keep, &clip_rings, &clip_points, &clip_x, &clip_y)? {
-        m = m.clip(c);
-    }
-    let mesh = mesh_of(nx, ny, mx, my)?;
-    let r = if let Some(p) = panel_of(panel, mesh.clone())? {
-        m.render_panel(&p)
-    } else if let Some(f) = frame_of(frame)? {
-        let (view, crs_bounds) = view::resolve_in_crs(m.inputs(), &f).map_err(core_err)?;
-        let mesh = required(mesh, "a warp mesh for a map not in Web Mercator")?;
-        let warp = Warp::new(f.name.clone(), crs_bounds, mesh).map_err(core_err)?;
-        m.render_view(&view, Some(&warp))
-    } else {
-        m.render(&Context::Standalone)
-    };
-    rendering_robj(r.map_err(core_err)?)
+) -> Robj {
+    to_r((|| -> Result<Robj> {
+        let mut m = Basemap::stack(styles_of(styles)?)
+            .with_inputs(inputs_of(inputs)?)
+            .fetch(fetch_of(fetch)?);
+        if let Some(c) = clip_of(clip_keep, &clip_rings, &clip_points, &clip_x, &clip_y)? {
+            m = m.clip(c);
+        }
+        let mesh = mesh_of(nx, ny, mx, my)?;
+        let r = if let Some(p) = panel_of(panel, mesh.clone())? {
+            m.render_panel(&p)
+        } else if let Some(f) = frame_of(frame)? {
+            let (view, crs_bounds) = view::resolve_in_crs(m.inputs(), &f).map_err(core_err)?;
+            let mesh = required(mesh, "a warp mesh for a map not in Web Mercator")?;
+            let warp = Warp::new(f.name.clone(), crs_bounds, mesh).map_err(core_err)?;
+            m.render_view(&view, Some(&warp))
+        } else {
+            m.render(&Context::Standalone)
+        };
+        rendering_robj(r.map_err(core_err)?)
+    })())
 }
 
 /// An SVG document (Web Mercator only: with a `frame`, the core's error for
@@ -519,42 +633,58 @@ fn render_svg_raw(
     text: &str,
     embed_fonts: &str,
     font_dirs: Vec<String>,
-) -> Result<String> {
-    let mut m = Basemap::stack(styles_of(styles)?).with_inputs(inputs_of(inputs)?).fetch(fetch_of(fetch)?);
-    if let Some(c) = clip_of(clip_keep, &clip_rings, &clip_points, &clip_x, &clip_y)? {
-        m = m.clip(c);
-    }
-    let opts = svg_options(text, embed_fonts, font_dirs)?;
-    match frame_of(frame)? {
-        None => m.render_svg(&Context::Standalone, &opts),
-        Some(f) => {
-            let (view, crs_bounds) = view::resolve_in_crs(m.inputs(), &f).map_err(core_err)?;
-            let b = view.bounds;
-            let mesh = Mesh::new(2, 2, vec![(b[0], b[3]), (b[2], b[3]), (b[0], b[1]), (b[2], b[1])]).map_err(core_err)?;
-            let warp = Warp::new(f.name.clone(), crs_bounds, mesh).map_err(core_err)?;
-            m.render_svg_view(&view, Some(&warp), &opts)
+) -> Robj {
+    to_r((|| -> Result<String> {
+        let mut m = Basemap::stack(styles_of(styles)?)
+            .with_inputs(inputs_of(inputs)?)
+            .fetch(fetch_of(fetch)?);
+        if let Some(c) = clip_of(clip_keep, &clip_rings, &clip_points, &clip_x, &clip_y)? {
+            m = m.clip(c);
         }
-    }
-    .map_err(core_err)
+        let opts = svg_options(text, embed_fonts, font_dirs)?;
+        match frame_of(frame)? {
+            None => m.render_svg(&Context::Standalone, &opts),
+            Some(f) => {
+                let (view, crs_bounds) = view::resolve_in_crs(m.inputs(), &f).map_err(core_err)?;
+                let b = view.bounds;
+                let mesh = Mesh::new(
+                    2,
+                    2,
+                    vec![(b[0], b[3]), (b[2], b[3]), (b[0], b[1]), (b[2], b[1])],
+                )
+                .map_err(core_err)?;
+                let warp = Warp::new(f.name.clone(), crs_bounds, mesh).map_err(core_err)?;
+                m.render_svg_view(&view, Some(&warp), &opts)
+            }
+        }
+        .map_err(core_err)
+    })())
 }
 
 /// The layers a style spec draws, with its filters (JSON columns).
 #[extendr]
-fn list_layers_raw(spec: &str) -> Result<String> {
-    let rows = basemapper_core::list_style_layers(&style_of(&parse(spec, "a style")?)?).map_err(core_err)?;
-    Ok(json!({
-        "id": rows.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
-        "type": rows.iter().map(|l| l.kind.as_str()).collect::<Vec<_>>(),
-        "source_layer": rows.iter().map(|l| l.source_layer.clone()).collect::<Vec<_>>(),
-        "feature": rows.iter().map(|l| l.feature.as_str()).collect::<Vec<_>>(),
-    })
-    .to_string())
+fn list_layers_raw(spec: &str) -> Robj {
+    to_r((|| -> Result<String> {
+        let rows = basemapper_core::list_style_layers(&style_of(&parse(spec, "a style")?)?)
+            .map_err(core_err)?;
+        Ok(json!({
+            "id": rows.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
+            "type": rows.iter().map(|l| l.kind.as_str()).collect::<Vec<_>>(),
+            "source_layer": rows.iter().map(|l| l.source_layer.clone()).collect::<Vec<_>>(),
+            "feature": rows.iter().map(|l| l.feature.as_str()).collect::<Vec<_>>(),
+        })
+        .to_string())
+    })())
 }
 
 /// The attribution text of style specs (stacked), joined with " | ".
 #[extendr]
-fn attribution_raw(styles: &str) -> Result<String> {
-    Basemap::stack(styles_of(styles)?).attribution().map_err(core_err)
+fn attribution_raw(styles: &str) -> Robj {
+    to_r((|| -> Result<String> {
+        Basemap::stack(styles_of(styles)?)
+            .attribution()
+            .map_err(core_err)
+    })())
 }
 
 /// The credit line's layout in a plot `width_pt` points wide (JSON), or "".
@@ -574,73 +704,103 @@ fn attribution_layout_raw(text: &str, width_pt: f64) -> String {
 /// `c(west, south, east, north)` (lon/lat) of `span` (width, height in
 /// `units`) on the ground around `center`.
 #[extendr]
-fn around_raw(center: Vec<f64>, span: Vec<f64>, units: &str) -> Result<Vec<f64>> {
-    let per = view::distance_unit(units).map_err(core_err)?;
-    let (w, h) = pair(span, "span")?;
-    view::around(pair(center, "center")?, (w * per, h * per)).map(|b| b.to_vec()).map_err(core_err)
+fn around_raw(center: Vec<f64>, span: Vec<f64>, units: &str) -> Robj {
+    to_r((|| -> Result<Vec<f64>> {
+        let per = view::distance_unit(units).map_err(core_err)?;
+        let (w, h) = pair(span, "span")?;
+        view::around(pair(center, "center")?, (w * per, h * per))
+            .map(|b| b.to_vec())
+            .map_err(core_err)
+    })())
 }
 
 /// Longitude / latitude points as Web Mercator: `c(x, y)`, x then y.
 #[extendr]
 fn lonlat_to_3857_raw(lon: Vec<f64>, lat: Vec<f64>) -> Vec<f64> {
-    let (x, y): (Vec<f64>, Vec<f64>) = lon.iter().zip(&lat).map(|(&a, &b)| view::lonlat_to_mercator(a, b)).unzip();
+    let (x, y): (Vec<f64>, Vec<f64>) = lon
+        .iter()
+        .zip(&lat)
+        .map(|(&a, &b)| view::lonlat_to_mercator(a, b))
+        .unzip();
     x.into_iter().chain(y).collect()
 }
 
 /// Web Mercator points as longitude / latitude: `c(lon, lat)`, lon then lat.
 #[extendr]
 fn mercator_to_lonlat_raw(x: Vec<f64>, y: Vec<f64>) -> Vec<f64> {
-    let (lon, lat): (Vec<f64>, Vec<f64>) = x.iter().zip(&y).map(|(&a, &b)| view::mercator_to_lonlat(a, b)).unzip();
+    let (lon, lat): (Vec<f64>, Vec<f64>) = x
+        .iter()
+        .zip(&y)
+        .map(|(&a, &b)| view::mercator_to_lonlat(a, b))
+        .unzip();
     lon.into_iter().chain(lat).collect()
 }
 
 /// Encode straight-alpha RGBA pixels as PNG bytes.
 #[extendr]
-fn encode_png_raw(pixels: Raw, width: i32, height: i32) -> Result<Raw> {
-    let px = pixels.as_slice();
-    let (w, h) = (u32::try_from(width).map_err(err)?, u32::try_from(height).map_err(err)?);
-    if px.len() != w as usize * h as usize * 4 {
-        return Err(err("pixel buffer size does not match width * height * 4"));
-    }
-    basemapper_core::internal::encode_png(px, w, h).map(|b| Raw::from_bytes(&b)).map_err(core_err)
+fn encode_png_raw(pixels: Raw, width: i32, height: i32) -> Robj {
+    to_r((|| -> Result<Raw> {
+        let px = pixels.as_slice();
+        let (w, h) = (
+            u32::try_from(width).map_err(err)?,
+            u32::try_from(height).map_err(err)?,
+        );
+        if px.len() != w as usize * h as usize * 4 {
+            return Err(err("pixel buffer size does not match width * height * 4"));
+        }
+        basemapper_core::internal::encode_png(px, w, h)
+            .map(|b| Raw::from_bytes(&b))
+            .map_err(core_err)
+    })())
 }
 
 /// The catalogue as JSON columns: name, vector, raster, API key variable,
 /// attribution. `kind`: "" for all.
 #[extendr]
-fn list_providers_raw(kind: &str) -> Result<String> {
-    let kind = if kind.is_empty() { None } else { Some(kind.to_owned()) };
-    let rows = providers::list_providers(kind_of(kind)?);
-    Ok(json!({
-        "name": rows.iter().map(|p| p.name).collect::<Vec<_>>(),
-        "vector": rows.iter().map(|p| p.kinds().contains(&TileKind::Vector)).collect::<Vec<_>>(),
-        "raster": rows.iter().map(|p| p.raster.is_some()).collect::<Vec<_>>(),
-        "api_key_env": rows.iter().map(|p| p.key.map(|k| k.env)).collect::<Vec<_>>(),
-        "attribution": rows.iter().map(|p| p.attribution).collect::<Vec<_>>(),
-    })
-    .to_string())
+fn list_providers_raw(kind: &str) -> Robj {
+    to_r((|| -> Result<String> {
+        let kind = if kind.is_empty() {
+            None
+        } else {
+            Some(kind.to_owned())
+        };
+        let rows = providers::list_providers(kind_of(kind)?);
+        Ok(json!({
+            "name": rows.iter().map(|p| p.name).collect::<Vec<_>>(),
+            "vector": rows.iter().map(|p| p.kinds().contains(&TileKind::Vector)).collect::<Vec<_>>(),
+            "raster": rows.iter().map(|p| p.raster.is_some()).collect::<Vec<_>>(),
+            "api_key_env": rows.iter().map(|p| p.key.map(|k| k.env)).collect::<Vec<_>>(),
+            "attribution": rows.iter().map(|p| p.attribution).collect::<Vec<_>>(),
+        })
+        .to_string())
+    })())
 }
 
 /// The tile cache directory ("" when off); `dir` moves it ("off" turns it
 /// off, "" leaves it), `clear` deletes the cached tiles, `max_size_mb` sets
 /// the limit (0 leaves it).
 #[extendr]
-fn tile_cache_raw(dir: &str, clear: bool, max_size_mb: f64) -> Result<String> {
-    match dir {
-        "" => {}
-        "off" => basemapper_core::cache::set_dir(None),
-        d => basemapper_core::cache::set_dir(Some(d.into())),
-    }
-    if max_size_mb != 0.0 {
-        if !(max_size_mb > 0.0) {
-            return Err(err("max_size must be a positive number of megabytes"));
+fn tile_cache_raw(dir: &str, clear: bool, max_size_mb: f64) -> Robj {
+    to_r((|| -> Result<String> {
+        match dir {
+            "" => {}
+            "off" => basemapper_core::cache::set_dir(None),
+            d => basemapper_core::cache::set_dir(Some(d.into())),
         }
-        basemapper_core::cache::set_max_size((max_size_mb * 1024.0 * 1024.0) as u64);
-    }
-    if clear {
-        basemapper_core::cache::clear().map_err(|e| kind_err("render", format!("could not clear the tile cache: {e}")))?;
-    }
-    Ok(basemapper_core::cache::dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default())
+        if max_size_mb != 0.0 {
+            if !(max_size_mb > 0.0) {
+                return Err(err("max_size must be a positive number of megabytes"));
+            }
+            basemapper_core::cache::set_max_size((max_size_mb * 1024.0 * 1024.0) as u64);
+        }
+        if clear {
+            basemapper_core::cache::clear()
+                .map_err(|e| kind_err("render", format!("could not clear the tile cache: {e}")))?;
+        }
+        Ok(basemapper_core::cache::dir()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default())
+    })())
 }
 
 // ── webR ─────────────────────────────────────────────────────────────────────
@@ -651,12 +811,21 @@ fn tile_cache_raw(dir: &str, clear: bool, max_size_mb: f64) -> Result<String> {
 /// (status 0) why it failed.
 /// Under webR (no sockets) every download comes here; natively only
 /// `host_fetch_raw` does, to test it.
-fn r_fetch(url: &str, headers: &[(String, String)]) -> std::result::Result<basemapper_core::net::HostResponse, String> {
+fn r_fetch(
+    url: &str,
+    headers: &[(String, String)],
+) -> std::result::Result<basemapper_core::net::HostResponse, String> {
     let fetch = eval_string("basemapper:::host_fetch").map_err(|e| e.to_string())?;
-    let fetch = fetch.as_function().ok_or("basemapper:::host_fetch is not a function")?;
+    let fetch = fetch
+        .as_function()
+        .ok_or("basemapper:::host_fetch is not a function")?;
     let names: Vec<&str> = headers.iter().map(|(k, _)| k.as_str()).collect();
     let values: Vec<&str> = headers.iter().map(|(_, v)| v.as_str()).collect();
-    let args = Pairlist::from_pairs([("", Robj::from(url)), ("", Robj::from(names)), ("", Robj::from(values))]);
+    let args = Pairlist::from_pairs([
+        ("", Robj::from(url)),
+        ("", Robj::from(names)),
+        ("", Robj::from(values)),
+    ]);
     let out = fetch.call(args).map_err(|e| e.to_string())?;
     let out = out.as_list().ok_or("host_fetch() did not return a list")?;
     let part = |i: usize| out.elt(i).map_err(|e| e.to_string());
@@ -669,10 +838,21 @@ fn r_fetch(url: &str, headers: &[(String, String)]) -> std::result::Result<basem
         .as_string_vector()
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|line| line.split_once(':').map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())))
+        .filter_map(|line| {
+            line.split_once(':')
+                .map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned()))
+        })
         .collect();
-    let body = part(3)?.as_raw_slice().map(<[u8]>::to_vec).unwrap_or_default();
-    Ok(basemapper_core::net::HostResponse { status: u16::try_from(status).unwrap_or(0), url: answered, headers, body })
+    let body = part(3)?
+        .as_raw_slice()
+        .map(<[u8]>::to_vec)
+        .unwrap_or_default();
+    Ok(basemapper_core::net::HostResponse {
+        status: u16::try_from(status).unwrap_or(0),
+        url: answered,
+        headers,
+        body,
+    })
 }
 
 /// Under webR, send the core's downloads through R (`host_fetch()`); a
@@ -685,10 +865,12 @@ fn init_host_fetch() -> bool {
 /// `r_fetch(url)` as JSON (status, URL answered, header count, body size),
 /// for testing the R side of webR's downloads natively.
 #[extendr]
-fn host_fetch_raw(url: &str, header_names: Vec<String>, header_values: Vec<String>) -> Result<String> {
-    let headers: Vec<(String, String)> = header_names.into_iter().zip(header_values).collect();
-    let r = r_fetch(url, &headers).map_err(err)?;
-    Ok(json!({"status": r.status, "url": r.url, "headers": r.headers.len(), "bytes": r.body.len()}).to_string())
+fn host_fetch_raw(url: &str, header_names: Vec<String>, header_values: Vec<String>) -> Robj {
+    to_r((|| -> Result<String> {
+        let headers: Vec<(String, String)> = header_names.into_iter().zip(header_values).collect();
+        let r = r_fetch(url, &headers).map_err(err)?;
+        Ok(json!({"status": r.status, "url": r.url, "headers": r.headers.len(), "bytes": r.body.len()}).to_string())
+    })())
 }
 
 extendr_module! {

@@ -22,7 +22,7 @@ contract_inputs <- function(i) {
 contract_resolve <- function(c) {
   j <- basemapper:::to_json(contract_inputs(c$inputs))
   if (is.null(c$context)) {
-    return(basemapper:::from_json(.Call("wrap__resolve_raw", j, "", PACKAGE = "basemapper")))
+    return(basemapper:::from_json(basemapper:::call_core("wrap__resolve_raw", j, "")))
   }
   p <- c$context$plot
   device <- switch(p$device,
@@ -31,8 +31,7 @@ contract_resolve <- function(c) {
     vector_export = list(kind = "vector_export")
   )
   panel <- list(limits = unlist(p$extent_3857), crs = "EPSG:3857", px = unlist(p$panel_px), device = device)
-  basemapper:::from_json(.Call("wrap__plan_raw", j, basemapper:::to_json(panel), 0L, 0L, numeric(), numeric(),
-                               PACKAGE = "basemapper"))
+  basemapper:::from_json(basemapper:::call_core("wrap__plan_raw", j, basemapper:::to_json(panel), 0L, 0L, numeric(), numeric()))
 }
 
 `%||%` <- function(x, y) if (is.null(x)) y else x

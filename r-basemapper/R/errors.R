@@ -55,19 +55,23 @@ abort_basemapper <- function(message, kind = "validation", call = rlang::caller_
 
 # .Call() into the Rust core, raising its errors as classed conditions. The
 # core prefixes each message with its kind ("[network] ...").
+# The core returns an error as a one-element list (it returns no other
+# list) rather than raising it: raising it from Rust aborts R under webR
+# (#23). An R error from .Call() itself (an argument it cannot convert) is
+# handled the same way.
 call_core <- function(.NAME, ..., call = NULL) {
-  tryCatch(
+  out <- tryCatch(
     .Call(.NAME, ..., PACKAGE = "basemapper"),
-    error = function(e) {
-      msg <- conditionMessage(e)
-      # (?s): a message may span lines.
-      m <- regmatches(msg, regexec("(?s)^\\[([a-z]+)\\] (.*)$", msg, perl = TRUE))[[1L]]
-      if (length(m) == 3L && m[2L] %in% .CORE_ERROR_KINDS) {
-        abort_basemapper(m[3L], m[2L], call = call)
-      }
-      abort_basemapper(msg, "render", call = call)
-    }
+    error = function(e) list(conditionMessage(e))
   )
+  if (!is.list(out)) return(out)
+  msg <- as.character(out[[1L]])
+  # (?s): a message may span lines.
+  m <- regmatches(msg, regexec("(?s)^\\[([a-z]+)\\] (.*)$", msg, perl = TRUE))[[1L]]
+  if (length(m) == 3L && m[2L] %in% .CORE_ERROR_KINDS) {
+    abort_basemapper(m[3L], m[2L], call = call)
+  }
+  abort_basemapper(msg, "render", call = call)
 }
 
 # Values cross into the core as JSON (see src/rust/src/lib.rs): specs here,
