@@ -198,6 +198,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "unicode-bidi",
+ "url",
 ]
 
 [[package]]

@@ -59,7 +59,9 @@ impl<T> Memo<T> {
 
 /// `f` over `items`, on up to every core, results in input order.
 pub fn par_map<I: Sync, O: Send>(items: &[I], f: impl Fn(&I) -> O + Sync) -> Vec<O> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len());
+    // webR has no threads.
+    let cores = if cfg!(target_os = "emscripten") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) };
+    let threads = cores.min(items.len());
     if threads <= 1 {
         return items.iter().map(f).collect();
     }

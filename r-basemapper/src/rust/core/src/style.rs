@@ -27,7 +27,7 @@ impl StyleInput {
     /// loaded, or a style is built for tile data (see [`crate::tile_style()`]).
     pub(crate) async fn resolve(
         &self,
-        client: &reqwest::Client,
+        client: &crate::net::Client,
         auth: &crate::net::Auth,
     ) -> Result<String, BasemapError> {
         match self {

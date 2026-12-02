@@ -15,20 +15,183 @@ pub(crate) mod limit {
     pub const ASSET: usize = 32 << 20;
 }
 
-/// The body of `resp`, or an error once it passes `max` bytes.
-pub(crate) async fn read_limited(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
-    let too_big = || format!("response larger than {} MB", max >> 20);
-    if resp.content_length().is_some_and(|n| n > max as u64) {
-        return Err(too_big());
+fn too_big(max: usize) -> String {
+    format!("response larger than {} MB", max >> 20)
+}
+
+// ── HTTP client ─────────────────────────────────────────────────────────────
+
+/// Response headers, by case-insensitive name.
+#[derive(Clone, Debug, Default)]
+pub struct Headers(Vec<(String, String)>);
+
+impl Headers {
+    pub fn new(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
+        Headers(pairs.into_iter().collect())
     }
-    let mut out = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
-        if out.len() + chunk.len() > max {
-            return Err(too_big());
+
+    /// The first value of header `name`.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+}
+
+/// An HTTP response. The body is read (up to the request's limit) only for
+/// a success status.
+pub(crate) struct Response {
+    pub status: u16,
+    /// The URL answered, after redirects.
+    pub url: String,
+    pub headers: Headers,
+    pub body: Vec<u8>,
+}
+
+impl Response {
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
+/// Why a request failed (messages without the URL, which may carry a key).
+#[derive(Debug)]
+pub(crate) enum HttpError {
+    /// No answer.
+    Send(String),
+    /// The body could not be read, or passed its limit.
+    Body(String),
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HttpError::Send(e) | HttpError::Body(e) => f.write_str(e),
         }
-        out.extend_from_slice(&chunk);
     }
-    Ok(out)
+}
+
+/// The HTTP client every download goes through: reqwest natively, the
+/// host's fetch hook ([`set_host_fetch`]) under webR, which has no sockets.
+#[derive(Clone)]
+pub(crate) struct Client {
+    #[cfg(not(target_os = "emscripten"))]
+    inner: reqwest::Client,
+}
+
+impl Client {
+    /// A client with `timeout` per request.
+    pub fn new(timeout: std::time::Duration) -> Result<Self, String> {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let inner = reqwest::Client::builder()
+                .timeout(timeout)
+                .use_rustls_tls()
+                .user_agent(crate::USER_AGENT)
+                .build()
+                .map_err(|e| e.to_string())?;
+            Ok(Client { inner })
+        }
+        #[cfg(target_os = "emscripten")]
+        {
+            let _ = timeout; // the host's fetch has its own
+            Ok(Client {})
+        }
+    }
+
+    /// GET `url` with `headers`, reading at most `max` bytes of a success's
+    /// body (`timeout` overrides the client's for this request).
+    pub async fn get(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        timeout: Option<std::time::Duration>,
+        max: usize,
+    ) -> Result<Response, HttpError> {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let mut req = self.inner.get(url);
+            if let Some(t) = timeout {
+                req = req.timeout(t);
+            }
+            for (k, v) in headers {
+                req = req.header(*k, *v);
+            }
+            let mut resp = req.send().await.map_err(|e| HttpError::Send(e.without_url().to_string()))?;
+            let status = resp.status().as_u16();
+            let final_url = resp.url().to_string();
+            let hdrs = Headers::new(
+                resp.headers()
+                    .iter()
+                    .filter_map(|(k, v)| Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned()))),
+            );
+            let mut body = Vec::new();
+            if (200..300).contains(&status) {
+                if resp.content_length().is_some_and(|n| n > max as u64) {
+                    return Err(HttpError::Body(too_big(max)));
+                }
+                while let Some(chunk) = resp.chunk().await.map_err(|e| HttpError::Body(e.to_string()))? {
+                    if body.len() + chunk.len() > max {
+                        return Err(HttpError::Body(too_big(max)));
+                    }
+                    body.extend_from_slice(&chunk);
+                }
+            }
+            Ok(Response { status, url: final_url, headers: hdrs, body })
+        }
+        #[cfg(target_os = "emscripten")]
+        {
+            let _ = timeout;
+            host_get(url, headers, max)
+        }
+    }
+}
+
+/// What a host fetch hook returns.
+pub struct HostResponse {
+    pub status: u16,
+    /// The URL answered, after redirects (empty: the one asked for).
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// A host's HTTP GET: the URL and request headers, to the response or a
+/// message (without the URL).
+pub type HostFetch = dyn Fn(&str, &[(String, String)]) -> Result<HostResponse, String> + Send + Sync;
+
+static HOST_FETCH: std::sync::OnceLock<Box<HostFetch>> = std::sync::OnceLock::new();
+
+/// Give the HTTP GET that downloads go through where this crate has no
+/// HTTP client of its own (webR: `wasm32-unknown-emscripten`). Natively it
+/// is not used. Only the first call counts; returns whether it was this one.
+pub fn set_host_fetch(fetch: Box<HostFetch>) -> bool {
+    HOST_FETCH.set(fetch).is_ok()
+}
+
+/// Request headers a browser sets itself and refuses from scripts.
+const BROWSER_HEADERS: &[&str] = &["accept-encoding", "user-agent"];
+
+/// GET through the host's fetch hook.
+#[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
+fn host_get(url: &str, headers: &[(&str, &str)], max: usize) -> Result<Response, HttpError> {
+    let fetch = HOST_FETCH
+        .get()
+        .ok_or_else(|| HttpError::Send("no HTTP client: the host gave no fetch hook".into()))?;
+    let headers: Vec<(String, String)> = headers
+        .iter()
+        .filter(|(k, _)| !BROWSER_HEADERS.contains(&k.to_ascii_lowercase().as_str()))
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    let r = fetch(url, &headers).map_err(HttpError::Send)?;
+    let success = (200..300).contains(&r.status);
+    if success && r.body.len() > max {
+        return Err(HttpError::Body(too_big(max)));
+    }
+    Ok(Response {
+        status: r.status,
+        url: if r.url.is_empty() { url.to_owned() } else { r.url },
+        headers: Headers::new(r.headers),
+        body: if success { r.body } else { Vec::new() },
+    })
 }
 
 // ── In-memory cache of resources ────────────────────────────────────────────
@@ -113,7 +276,7 @@ static RESOURCES: once_cell::sync::Lazy<std::sync::Mutex<ResourceCache>> =
 /// long as the server's `Cache-Control` / `Expires` allow (an hour at most;
 /// never with `no-store` or `no-cache`, nor from the local machine, as the
 /// disk cache). `auth`'s token is sent when it may be.
-pub(crate) async fn get(client: &reqwest::Client, url: &str, auth: &Auth, max: usize) -> Result<Fetched, FetchError> {
+pub(crate) async fn get(client: &Client, url: &str, auth: &Auth, max: usize) -> Result<Fetched, FetchError> {
     let token = auth.token_for(url);
     // Responses can differ by token: the key includes it (in memory only).
     let key = format!("{url}\n{}", token.unwrap_or(""));
@@ -121,17 +284,17 @@ pub(crate) async fn get(client: &reqwest::Client, url: &str, auth: &Auth, max: u
     if let Some(hit) = cache.then(|| RESOURCES.lock().ok().and_then(|mut c| c.get(&key))).flatten() {
         return Ok(hit);
     }
-    let resp = bearer(client.get(url), auth, url)
-        .send()
+    let bearer = bearer(auth, url);
+    let headers: Vec<(&str, &str)> = bearer.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let resp = client
+        .get(url, &headers, None, max)
         .await
-        .map_err(|e| FetchError::Network(e.without_url().to_string()))?;
-    if !resp.status().is_success() {
-        return Err(FetchError::Status(resp.status().as_u16()));
+        .map_err(|e| FetchError::Network(e.to_string()))?;
+    if !resp.is_success() {
+        return Err(FetchError::Status(resp.status));
     }
-    let ttl = crate::cache::ttl(resp.headers()).map(|t| t.min(MAX_MEMORY_TTL));
-    let final_url = resp.url().to_string();
-    let body = read_limited(resp, max).await.map_err(FetchError::Network)?;
-    let fetched = Fetched { body: std::sync::Arc::new(body), url: final_url };
+    let ttl = crate::cache::ttl(&resp.headers).map(|t| t.min(MAX_MEMORY_TTL));
+    let fetched = Fetched { body: std::sync::Arc::new(resp.body), url: resp.url };
     if let (true, Some(ttl), Ok(mut c)) = (cache, ttl, RESOURCES.lock()) {
         c.put(key, ttl, fetched.clone());
     }
@@ -182,7 +345,7 @@ pub fn redact(url: &str) -> String {
 /// The origin (scheme, host and port, as browsers scope credentials) of an
 /// http(s) URL: `https://tiles.example.com`, `http://127.0.0.1:8080`.
 pub(crate) fn origin_of(url: &str) -> Option<String> {
-    let u = reqwest::Url::parse(url).ok()?;
+    let u = url::Url::parse(url).ok()?;
     if !matches!(u.scheme(), "http" | "https") {
         return None;
     }
@@ -262,12 +425,9 @@ impl Auth {
     }
 }
 
-/// `req` with `Authorization: Bearer` when `auth` allows `url`.
-pub(crate) fn bearer(req: reqwest::RequestBuilder, auth: &Auth, url: &str) -> reqwest::RequestBuilder {
-    match auth.token_for(url) {
-        Some(t) => req.header("Authorization", format!("Bearer {t}")),
-        None => req,
-    }
+/// The `Authorization: Bearer` header for `url`, when `auth` allows it.
+pub(crate) fn bearer(auth: &Auth, url: &str) -> Option<(&'static str, String)> {
+    auth.token_for(url).map(|t| ("Authorization", format!("Bearer {t}")))
 }
 
 #[cfg(test)]
@@ -311,6 +471,29 @@ mod tests {
         assert!(c.get("huge").is_none());
         c.put("old".into(), std::time::Duration::ZERO, f(10));
         assert!(c.get("old").is_none(), "expired entries are not served");
+    }
+
+    #[test]
+    fn host_fetch_hook_serves_webr_downloads() {
+        // The hook echoes the request headers it got as the body.
+        let set = set_host_fetch(Box::new(|url, headers| {
+            let status = if url.ends_with("/missing") { 404 } else { 200 };
+            let body = headers.iter().map(|(k, v)| format!("{k}={v};")).collect::<String>().into_bytes();
+            let answered = if url.ends_with("/moved") { "https://b/new".to_owned() } else { String::new() };
+            Ok(HostResponse { status, url: answered, headers: vec![("Cache-Control".into(), "max-age=60".into())], body })
+        }));
+        assert!(set && !set_host_fetch(Box::new(|_, _| Err("second".into()))), "only the first hook counts");
+
+        let r = host_get("https://a/t", &[("Range", "bytes=0-9"), ("User-Agent", "x"), ("accept-encoding", "identity")], 1024)
+            .unwrap();
+        assert_eq!(r.body, b"Range=bytes=0-9;", "headers a browser refuses are not passed on");
+        assert_eq!((r.status, r.url.as_str()), (200, "https://a/t"), "no answered URL: the one asked for");
+        assert_eq!(r.headers.get("cache-control"), Some("max-age=60"));
+        assert_eq!(host_get("https://a/moved", &[], 1024).unwrap().url, "https://b/new");
+
+        let missing = host_get("https://a/missing", &[("Range", "bytes=0-9")], 1024).unwrap();
+        assert_eq!((missing.status, missing.body.len()), (404, 0), "an error status's body is not kept");
+        assert!(matches!(host_get("https://a/t", &[("Range", "bytes=0-9")], 4), Err(HttpError::Body(_))));
     }
 
     #[test]

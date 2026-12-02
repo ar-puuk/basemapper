@@ -19,8 +19,8 @@ unicode-bidi = "0.3"
 # embedded fonts.
 skrifa      = "0.50"
 allsorts    = { version = "0.17", default-features = false, features = ["flate2_rust"] }
-tokio       = { workspace = true }
-reqwest     = { workspace = true }
+# URL parsing and joining (as reqwest's `Url`, which is this crate's type).
+url         = "2"
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 thiserror   = { workspace = true }
@@ -28,6 +28,17 @@ prost       = { workspace = true }
 image       = { workspace = true }
 once_cell   = { workspace = true }
 log         = { workspace = true }
+
+# Natively: reqwest over a multi-threaded tokio runtime.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+tokio       = { workspace = true }
+reqwest     = { workspace = true }
+
+# webR (wasm32-unknown-emscripten): no sockets and no threads. A
+# current-thread runtime; HTTP goes through the host's fetch hook
+# (`net::set_host_fetch`, which the R package points at webR's `url()`).
+[target.'cfg(target_os = "emscripten")'.dependencies]
+tokio       = { version = "1", default-features = false, features = ["rt", "sync", "macros"] }
 
 [dev-dependencies]
 httptest    = "0.15"

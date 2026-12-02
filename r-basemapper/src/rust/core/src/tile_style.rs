@@ -117,7 +117,7 @@ fn is_http(s: &str) -> bool {
 pub(crate) async fn tile_style(
     input: &str,
     opts: &TileStyleOptions,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     auth: &crate::net::Auth,
 ) -> Result<(String, Vec<String>), BasemapError> {
     let want = |found: TileKind, what: &str| match opts.kind {
@@ -231,7 +231,7 @@ pub(crate) async fn tile_style(
 /// catalogue name (`"CartoDB.Positron"`) is that basemap's default form.
 pub(crate) async fn resolve_style_input(
     input: &str,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     auth: &crate::net::Auth,
 ) -> Result<String, BasemapError> {
     let named = crate::providers::bare_name_style(input)?;
@@ -251,7 +251,7 @@ fn archive_url(url: &str) -> Result<String, BasemapError> {
     }
     let path = std::fs::canonicalize(url)
         .map_err(|e| BasemapError::InvalidInput(format!("PMTiles archive {url}: {e}")))?;
-    reqwest::Url::from_file_path(&path)
+    url::Url::from_file_path(&path)
         .map(|u| u.to_string())
         .map_err(|_| BasemapError::InvalidInput(format!("PMTiles archive {url}: not an absolute path")))
 }
@@ -274,27 +274,27 @@ fn kind_from_template(t: &str) -> Option<TileKind> {
 async fn probe(
     urls: &TileUrls,
     opts: &TileStyleOptions,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     auth: &crate::net::Auth,
 ) -> Result<(TileKind, Vec<String>), BasemapError> {
     let url = urls.url(TileCoord { z: opts.minzoom.unwrap_or(0), x: 0, y: 0 }, 1.0);
-    let req = crate::net::bearer(client.get(&url), auth, &url);
+    let bearer = crate::net::bearer(auth, &url);
+    let headers: Vec<(&str, &str)> = bearer.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let shown = crate::net::redact(&url);
     let hint = "; give type = \"raster\" or \"vector\" (and source_layers for vector tiles)";
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| BasemapError::InvalidInput(format!("could not fetch a tile to detect its type ({shown}: {}){hint}", e.without_url())))?;
-    if !resp.status().is_success() {
+    let resp = client.get(&url, &headers, None, crate::net::limit::TILE).await.map_err(|e| match e {
+        crate::net::HttpError::Send(e) => {
+            BasemapError::InvalidInput(format!("could not fetch a tile to detect its type ({shown}: {e}){hint}"))
+        }
+        crate::net::HttpError::Body(e) => BasemapError::InvalidInput(format!("{shown}: {e}")),
+    })?;
+    if !resp.is_success() {
         return Err(BasemapError::InvalidInput(format!(
             "could not fetch a tile to detect its type ({shown}: HTTP {}){hint}",
-            resp.status()
+            resp.status
         )));
     }
-    let bytes = crate::net::read_limited(resp, crate::net::limit::TILE)
-        .await
-        .map_err(|e| BasemapError::InvalidInput(format!("{shown}: {e}")))?;
-    let b = &bytes[..];
+    let b = &resp.body[..];
     let image = b.starts_with(&[0x89, b'P', b'N', b'G'])
         || b.starts_with(&[0xff, 0xd8, 0xff])
         || b.starts_with(b"GIF8")
@@ -400,7 +400,7 @@ fn build_style(kind: TileKind, mut source: Value, names: Vec<String>, opts: &Til
 /// references resolve against (after redirects, or the file's `file://` URL).
 async fn load_json(
     input: &str,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     auth: &crate::net::Auth,
 ) -> Result<(Value, String), BasemapError> {
     if is_http(input) {
@@ -422,7 +422,7 @@ async fn load_json(
     let v = serde_json::from_str(&text).map_err(|e| BasemapError::StyleParseError(format!("{input}: {e}")))?;
     let url = std::fs::canonicalize(&path)
         .ok()
-        .and_then(|p| reqwest::Url::from_file_path(p).ok())
+        .and_then(|p| url::Url::from_file_path(p).ok())
         .map(|u| u.to_string())
         .unwrap_or_else(|| input.to_owned());
     Ok((v, url))
