@@ -1,3 +1,16 @@
+# basemapper 0.5.1
+
+## Installation
+
+- **Prebuilt binaries from [R-universe](https://ar-puuk.r-universe.dev/basemapper).**
+  The README, the getting-started article and the website now show how to
+  install them, before building from GitHub. They need no Rust toolchain or
+  Rtools:
+  `install.packages("basemapper", repos = c("https://ar-puuk.r-universe.dev", "https://cloud.r-project.org"))`,
+  or `pak::repo_add("https://ar-puuk.r-universe.dev"); pak::pak("basemapper")`.
+
+No changes to the package's code.
+
 # basemapper 0.5.0
 
 basemapper now builds on every R-universe platform: Windows on Arm and webR
@@ -6,9 +19,6 @@ them.
 
 ## New platforms
 
-- **Prebuilt binaries from [R-universe](https://ar-puuk.r-universe.dev/basemapper)**
-  for Windows and macOS, so installing needs no Rust toolchain or Rtools:
-  `install.packages("basemapper", repos = c("https://ar-puuk.r-universe.dev", "https://cloud.r-project.org"))`.
 - **Windows on Arm.** The package installs from source on arm64 Windows, with
   Rtools45 for aarch64 and the `aarch64-pc-windows-gnullvm` Rust target.
   `configure.win` is gone: the R import library it generated is not needed.

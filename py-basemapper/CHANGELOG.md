@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 (2026-12-01)
+
+No changes to the Python package (released with the R package's
+installation docs, to keep one version across R, Python and Rust).
+
 ## 0.5.0 (2026-12-01)
 
 No changes to the Python API. The shared Rust core now sends every download
