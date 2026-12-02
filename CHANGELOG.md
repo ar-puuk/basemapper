@@ -7,13 +7,40 @@ for users of each package,
 in more words: [R](r-basemapper/NEWS.md) and
 [Python](py-basemapper/CHANGELOG.md).
 
-## v0.4.0
+## v0.5.0
 
-Tagged v0.4.0 when merged into `main`; until then on `dev`.
+Tagged v0.5.0 when merged into `main`; until then on `dev`.
+
+### Fixes
+
+- **core, r-pkg:** build for webR (wasm32-unknown-emscripten) ([012ed59](https://github.com/ar-puuk/basemapper/commit/012ed59c3f0b6af3716f5ffb621212279b212a84))
+- **r-pkg:** R-universe check warnings and Windows arm64 / wasm builds ([8f775c1](https://github.com/ar-puuk/basemapper/commit/8f775c11402c0f6bf0a4b21f59e3df09077eb321))
+
+### Maintenance
+
+- release 0.5.0 ([7fe1ac1](https://github.com/ar-puuk/basemapper/commit/7fe1ac1a6576e8e99dc7e0df1c6b84eb96518ab9))
+
+## 2026-11-24: [#14](https://github.com/ar-puuk/basemapper/pull/14) docs: when to use basemap() and when geom_basemap()
+
+### Documentation
+
+- when to use basemap() and when geom_basemap() ([b496a23](https://github.com/ar-puuk/basemapper/commit/b496a23c826b086f942e9dc0c4b9a990108d5ec6))
+
+## 2026-11-24: [#13](https://github.com/ar-puuk/basemapper/pull/13) docs: sharpness, detail and size page; saving a basemap on its own
+
+### Documentation
+
+- sharpness, detail and size page; saving a basemap on its own ([40326fa](https://github.com/ar-puuk/basemapper/commit/40326fa32bf3e94f83f6ba39eab9be00f6cd63fb))
+
+## [v0.4.0](https://github.com/ar-puuk/basemapper/releases/tag/v0.4.0) (2026-11-24): [#12](https://github.com/ar-puuk/basemapper/pull/12) Release v0.4.0: dpi is sharpness; symbol_scale, zoom_for(), last_rendering()
 
 ### Features
 
 - dpi is sharpness only; symbol_scale, zoom_for(), last_rendering() ([61e3df3](https://github.com/ar-puuk/basemapper/commit/61e3df30c5cbd100734223896edacbf13517ef0f))
+
+### Documentation
+
+- changelog for v0.4.0 ([89bc46a](https://github.com/ar-puuk/basemapper/commit/89bc46ab180e7a7dbc959d2b96badec9a0ca03b5))
 
 ### Maintenance
 
