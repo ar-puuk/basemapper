@@ -190,10 +190,12 @@ footer a { color: rgba(255,251,242,.85); }
 <section class="install-sec" id="install">
   <div class="wrap install-grid">
     <div>
-      <h2>Install from GitHub</h2>
-      <p class="sub">basemapper is installed from GitHub for now; these install the
+      <h2>Install</h2>
+      <p class="sub">These install the
         <a href="https://github.com/ar-puuk/basemapper/releases">latest release</a>.
-        Each package compiles the Rust core, so you need:</p>
+        R users can get a prebuilt binary from
+        <a href="https://ar-puuk.r-universe.dev/basemapper">R-universe</a>;
+        installing from GitHub compiles the Rust core, so you need:</p>
       <ul class="reqs">
         <li>a <a href="https://rustup.rs">Rust toolchain</a> (conda-forge's <code>rust</code> works too)</li>
         <li>on Windows for R, <a href="https://cran.r-project.org/bin/windows/Rtools/">Rtools</a></li>
@@ -206,7 +208,13 @@ footer a { color: rgba(255,251,242,.85); }
         <button role="tab" data-tab="rust"><svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon="rust"/></svg>Rust</button>
       </div>
       <div class="pane" data-pane="r">
-        <div class="tabset"><div class="tablist" role="tablist"><button role="tab" data-tab="pak">pak</button><button role="tab" data-tab="remotes">remotes</button><button role="tab" data-tab="devtools">devtools</button></div>
+        <div class="tabset"><div class="tablist" role="tablist"><button role="tab" data-tab="runiverse">R-universe</button><button role="tab" data-tab="pak">pak</button><button role="tab" data-tab="remotes">remotes</button><button role="tab" data-tab="devtools">devtools</button></div>
+          <div class="pane" data-pane="runiverse"><div class="code"><pre><span class="c"># prebuilt binaries for Windows and macOS: no Rust toolchain or Rtools needed</span>
+install.packages(<span class="s">"basemapper"</span>, repos = c(<span class="s">"https://ar-puuk.r-universe.dev"</span>, <span class="s">"https://cloud.r-project.org"</span>))
+
+<span class="c"># or with pak</span>
+pak::repo_add(<span class="s">"https://ar-puuk.r-universe.dev"</span>)
+pak::pak(<span class="s">"basemapper"</span>)</pre><button class="copy" type="button">Copy</button></div></div>
           <div class="pane" data-pane="pak"><div class="code"><pre>pak::pak(<span class="s">"ar-puuk/basemapper/r-basemapper"</span>)</pre><button class="copy" type="button">Copy</button></div></div>
           <div class="pane" data-pane="remotes"><div class="code"><pre>remotes::install_github(<span class="s">"ar-puuk/basemapper"</span>, subdir = <span class="s">"r-basemapper"</span>)</pre><button class="copy" type="button">Copy</button></div></div>
           <div class="pane" data-pane="devtools"><div class="code"><pre>devtools::install_github(<span class="s">"ar-puuk/basemapper"</span>, subdir = <span class="s">"r-basemapper"</span>)</pre><button class="copy" type="button">Copy</button></div></div>

@@ -16,12 +16,25 @@ resolution.
 
 ## Installation
 
-### Prerequisites
+### From R-universe
 
-The package compiles a Rust extension during installation. Install the
+[R-universe](https://ar-puuk.r-universe.dev/basemapper) has prebuilt binaries
+for Windows and macOS, so these need no Rust toolchain or Rtools:
+
+```r
+install.packages("basemapper", repos = c("https://ar-puuk.r-universe.dev", "https://cloud.r-project.org"))
+
+# or with pak
+pak::repo_add("https://ar-puuk.r-universe.dev")
+pak::pak("basemapper")
+```
+
+### From GitHub
+
+Installing from GitHub compiles the package's Rust extension. Install the
 dependencies for your platform before proceeding.
 
-#### Windows
+#### Windows prerequisites
 
 ```powershell
 # 1. RTools45 (compiler toolchain required by R on Windows)
@@ -38,7 +51,7 @@ then add the Windows GNU target that RTools45 uses:
 rustup target add x86_64-pc-windows-gnu
 ```
 
-#### macOS / Linux
+#### macOS / Linux prerequisites
 
 ```bash
 # Rust toolchain manager (installs rustc and cargo)
@@ -48,7 +61,7 @@ curl https://sh.rustup.rs -sSf | sh
 macOS users also need the Xcode Command Line Tools (`xcode-select --install`)
 if not already present.
 
-### Install the package
+#### Install the package
 
 ```r
 # Any one of these installs the latest release; each compiles the Rust core.
