@@ -1,3 +1,14 @@
+# basemapper (development version)
+
+## Fixes
+
+- **webR:** the package loads in the browser. The webR binary used to install
+  but fail to load ("imported function does not match the expected type").
+  extendr-ffi 0.9.0 declares R's `R_getVarEx` with the wrong arguments, and
+  WebAssembly, unlike native linkers, checks them. The package now builds
+  with a copy of extendr-ffi that has extendr's fix, until an extendr release
+  includes it (#23).
+
 # basemapper 0.5.1
 
 ## Installation
