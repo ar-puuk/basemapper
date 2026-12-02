@@ -115,11 +115,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # A stalled Ubuntu mirror (#21): time out and retry apt downloads, and
+      # cap the R setup steps, as in docs.yml.
+      - name: Make apt time out and retry stalled downloads
+        run: |
+          printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
+            | sudo tee /etc/apt/apt.conf.d/80-retries
       - uses: r-lib/actions/setup-r@v2
+        timeout-minutes: 15
         with:
           r-version: "4.6.0"
           use-public-rspm: true
       - uses: r-lib/actions/setup-r-dependencies@v2
+        timeout-minutes: 30
         with:
           working-directory: r-basemapper
           extra-packages: any::rcmdcheck
