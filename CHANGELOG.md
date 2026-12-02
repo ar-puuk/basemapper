@@ -7,9 +7,24 @@ for users of each package,
 in more words: [R](r-basemapper/NEWS.md) and
 [Python](py-basemapper/CHANGELOG.md).
 
-## v0.5.1
+## v0.5.2
 
-Tagged v0.5.1 when merged into `main`; until then on `dev`.
+Tagged v0.5.2 when merged into `main`; until then on `dev`.
+
+### Features
+
+- **tools:** webr-check, the webR build checked in a real browser ([edef71c](https://github.com/ar-puuk/basemapper/commit/edef71c7bccbb0fa11806bd551c35771f78c9334))
+
+### Fixes
+
+- **r-pkg:** under webR, return core errors and download with XHR ([84f801f](https://github.com/ar-puuk/basemapper/commit/84f801fd70d9bd0e95dc52686072edc4fe561736))
+- **r-pkg:** load under webR (patch extendr-ffi's R_getVarEx) ([6c0e325](https://github.com/ar-puuk/basemapper/commit/6c0e3256ab76c86d1243b148d664de2aebfa6694))
+
+### Maintenance
+
+- release 0.5.2 ([f6801f1](https://github.com/ar-puuk/basemapper/commit/f6801f1aa2b3036905abbc1c904a18c2aba77b10))
+
+## [v0.5.1](https://github.com/ar-puuk/basemapper/releases/tag/v0.5.1) (2026-12-01): [#20](https://github.com/ar-puuk/basemapper/pull/20) Release v0.5.1: install from R-universe
 
 ### Fixes
 
@@ -17,6 +32,7 @@ Tagged v0.5.1 when merged into `main`; until then on `dev`.
 
 ### Documentation
 
+- changelog for v0.5.1 ([0b03d2d](https://github.com/ar-puuk/basemapper/commit/0b03d2d8d535dcd2d42f73cd2feee5ba03152661))
 - changelog for v0.5.1 ([0ce7345](https://github.com/ar-puuk/basemapper/commit/0ce7345c06154218c115adfab8e798f62ff54923))
 - changelog after v0.5.0 ([fe5569b](https://github.com/ar-puuk/basemapper/commit/fe5569b54e54cb856060b2f15246fff9bbfe7aac))
 - **r-pkg:** R-universe binaries in the 0.5.0 news ([9fccf0d](https://github.com/ar-puuk/basemapper/commit/9fccf0d55023c822d2843dadae40903fa4829b79))
