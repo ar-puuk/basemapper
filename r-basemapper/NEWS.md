@@ -1,3 +1,29 @@
+# basemapper 0.5.0
+
+basemapper now builds on every R-universe platform: Windows on Arm and webR
+join Linux, macOS and Windows on x86_64, and `R CMD check` is clean on all of
+them.
+
+## New platforms
+
+- **Windows on Arm.** The package installs from source on arm64 Windows, with
+  Rtools45 for aarch64 and the `aarch64-pc-windows-gnullvm` Rust target.
+  `configure.win` is gone: the R import library it generated is not needed.
+- **webR (experimental).** The package builds for WebAssembly
+  (`wasm32-unknown-emscripten`). webR has no sockets, so there every download
+  (styles, tiles, PMTiles ranges, glyphs, sprites, fonts) goes through R's
+  `url()`, which fetches through the browser: only servers that allow
+  cross-origin requests (CORS) can be used. It builds, but has not yet been
+  tried in a browser (#17).
+
+## Minor improvements and fixes
+
+- `R CMD check` no longer warns about non-ASCII R code (the degree sign in a
+  basemap's alt text is written as an escape) or notes stray braces in
+  `geom_basemap()`'s documentation.
+- An HTTP error fetching a PMTiles range or probing a tile's type reads
+  "HTTP 404", as other download errors do (it was "HTTP 404 Not Found").
+
 # basemapper 0.4.0
 
 Each setting now has one meaning everywhere: `zoom` is the detail,

@@ -1,23 +1,29 @@
-# Makevars -- Unix (macOS / Linux) build instructions for R CMD INSTALL
+# Makevars -- Unix (macOS / Linux) and webR build instructions for R CMD INSTALL
 #
 # Requirements:
 #   - Rust installed (https://rustup.rs)
 
-TARGET_ARCH    = $(shell rustc -vV 2>/dev/null | grep '^host:' | sed 's/host: //')
+# The Rust target: wasm32-unknown-emscripten under webR (CC is emcc), else
+# the host.  It has to be passed explicitly: rwasm's cargo wrapper only
+# cross-compiles when no --target is given, and then puts the library
+# somewhere other than our --target-dir.  CC comes from R's Makeconf, which
+# make reads after this file, so everything that depends on TARGET_ARCH is
+# expanded lazily (`=`, and recipes rather than prerequisites).
+TARGET_ARCH    = $(if $(findstring emcc,$(CC)),wasm32-unknown-emscripten,$(shell rustc -vV 2>/dev/null | grep '^host:' | sed 's/host: //'))
 CARGO_MANIFEST = $(CURDIR)/../Cargo.toml
-LIBDIR         = $(CURDIR)/../../target/$(TARGET_ARCH)/release
-STATLIB        = $(LIBDIR)/libr_basemapper.a
+TARGET_DIR     = $(CURDIR)/../../target
+LIBDIR         = $(TARGET_DIR)/$(TARGET_ARCH)/release
 
 VENDORED_CORE = $(CURDIR)/rust/core
 REPO_CORE     = $(CURDIR)/../../core
 
 PKG_LIBS = -L$(LIBDIR) -lr_basemapper
 
-.PHONY: all clean sync-core
+.PHONY: all clean sync-core rust-lib
 
 all: $(SHLIB)
 
-$(SHLIB): $(STATLIB)
+$(SHLIB): rust-lib
 
 sync-core:
 	if [ -d "$(REPO_CORE)/src" ]; then \
@@ -29,12 +35,12 @@ sync-core:
 	  fi; \
 	fi
 
-$(STATLIB): sync-core
+rust-lib: sync-core
 	cargo build --release \
 	  --locked \
 	  --target=$(TARGET_ARCH) \
 	  --manifest-path="$(CARGO_MANIFEST)" \
-	  --target-dir="$(CURDIR)/../../target"
+	  --target-dir="$(TARGET_DIR)"
 
 clean:
-	rm -Rf $(STATLIB)
+	rm -Rf $(LIBDIR)/libr_basemapper.a

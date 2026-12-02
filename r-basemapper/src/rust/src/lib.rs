@@ -643,8 +643,58 @@ fn tile_cache_raw(dir: &str, clear: bool, max_size_mb: f64) -> Result<String> {
     Ok(basemapper_core::cache::dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
+// ── webR ─────────────────────────────────────────────────────────────────────
+
+/// One HTTP GET through R: `basemapper:::host_fetch(url, header names,
+/// header values)`, which returns an unnamed list of the status, the URL
+/// answered, the response headers as "name: value" lines, the body, and
+/// (status 0) why it failed.
+/// Under webR (no sockets) every download comes here; natively only
+/// `host_fetch_raw` does, to test it.
+fn r_fetch(url: &str, headers: &[(String, String)]) -> std::result::Result<basemapper_core::net::HostResponse, String> {
+    let fetch = eval_string("basemapper:::host_fetch").map_err(|e| e.to_string())?;
+    let fetch = fetch.as_function().ok_or("basemapper:::host_fetch is not a function")?;
+    let names: Vec<&str> = headers.iter().map(|(k, _)| k.as_str()).collect();
+    let values: Vec<&str> = headers.iter().map(|(_, v)| v.as_str()).collect();
+    let args = Pairlist::from_pairs([("", Robj::from(url)), ("", Robj::from(names)), ("", Robj::from(values))]);
+    let out = fetch.call(args).map_err(|e| e.to_string())?;
+    let out = out.as_list().ok_or("host_fetch() did not return a list")?;
+    let part = |i: usize| out.elt(i).map_err(|e| e.to_string());
+    let status = part(0)?.as_integer().ok_or("host_fetch(): no status")?;
+    if status == 0 {
+        return Err(part(4)?.as_str().unwrap_or("download failed").to_owned());
+    }
+    let answered = part(1)?.as_str().unwrap_or_default().to_owned();
+    let headers = part(2)?
+        .as_string_vector()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|line| line.split_once(':').map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())))
+        .collect();
+    let body = part(3)?.as_raw_slice().map(<[u8]>::to_vec).unwrap_or_default();
+    Ok(basemapper_core::net::HostResponse { status: u16::try_from(status).unwrap_or(0), url: answered, headers, body })
+}
+
+/// Under webR, send the core's downloads through R (`host_fetch()`); a
+/// no-op elsewhere. Called from `.onLoad()`.
+#[extendr]
+fn init_host_fetch() -> bool {
+    cfg!(target_os = "emscripten") && basemapper_core::net::set_host_fetch(Box::new(r_fetch))
+}
+
+/// `r_fetch(url)` as JSON (status, URL answered, header count, body size),
+/// for testing the R side of webR's downloads natively.
+#[extendr]
+fn host_fetch_raw(url: &str, header_names: Vec<String>, header_values: Vec<String>) -> Result<String> {
+    let headers: Vec<(String, String)> = header_names.into_iter().zip(header_values).collect();
+    let r = r_fetch(url, &headers).map_err(err)?;
+    Ok(json!({"status": r.status, "url": r.url, "headers": r.headers.len(), "bytes": r.body.len()}).to_string())
+}
+
 extendr_module! {
     mod basemapper;
+    fn init_host_fetch;
+    fn host_fetch_raw;
     fn check_style_raw;
     fn resolve_raw;
     fn plan_raw;

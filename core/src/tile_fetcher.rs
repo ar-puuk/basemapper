@@ -78,20 +78,20 @@ pub struct TileCoord {
 pub type TileData = Vec<u8>;
 
 /// Where a PMTiles archive is read from: HTTP range requests (with our
-/// reqwest 0.12 client, avoiding the reqwest 0.13 pulled in by pmtiles'
+/// [`crate::net::Client`], avoiding the reqwest 0.13 pulled in by pmtiles'
 /// `http-async` feature), or a local file (`file://` URL or a path).
 pub struct ArchiveBackend {
     location: ArchiveLocation,
 }
 
 enum ArchiveLocation {
-    Http { url: String, client: reqwest::Client },
+    Http { url: String, client: crate::net::Client },
     File(std::path::PathBuf),
 }
 
 impl ArchiveBackend {
     /// `url`: `http(s)://...`, `file://...` or a file path.
-    pub fn new(url: String, client: reqwest::Client) -> Self {
+    pub(crate) fn new(url: String, client: crate::net::Client) -> Self {
         let location = if url.starts_with("http://") || url.starts_with("https://") {
             ArchiveLocation::Http { url, client }
         } else {
@@ -104,7 +104,7 @@ impl ArchiveBackend {
 /// The file a `file://` URL or a path names.
 pub fn local_path(url: &str) -> std::path::PathBuf {
     if url.starts_with("file://") {
-        if let Ok(p) = reqwest::Url::parse(url).map(|u| u.to_file_path()) {
+        if let Ok(p) = url::Url::parse(url).map(|u| u.to_file_path()) {
             if let Ok(p) = p {
                 return p;
             }
@@ -142,27 +142,27 @@ impl pmtiles::AsyncBackend for ArchiveBackend {
                     // Ranges of the file itself: a server free to compress
                     // (GitHub Pages) would otherwise return a range of the
                     // gzipped file, which is not the archive's bytes.
+                    let range = format!("bytes={offset}-{end}");
+                    // At most the range asked for: a server that ignores
+                    // `Range` would otherwise send the whole archive.
                     let resp = client
-                        .get(&url)
-                        .header("Range", format!("bytes={offset}-{end}"))
-                        .header("Accept-Encoding", "identity")
-                        .send()
+                        .get(&url, &[("Range", &range), ("Accept-Encoding", "identity")], None, length.max(1))
                         .await
-                        .map_err(|e| read_error(e.without_url().to_string()))?;
-                    if !resp.status().is_success() {
+                        .map_err(|e| match e {
+                            crate::net::HttpError::Send(e) => read_error(e),
+                            crate::net::HttpError::Body(e) => {
+                                read_error(format!("PMTiles range from {}: {e}", crate::net::redact(&url)))
+                            }
+                        })?;
+                    if !resp.is_success() {
                         return Err(read_error(format!(
                             "HTTP {} fetching PMTiles range from {}",
-                            resp.status(),
+                            resp.status,
                             crate::net::redact(&url)
                         )));
                     }
-                    let ttl = crate::cache::ttl(resp.headers()).map(|t| t.min(Duration::from_secs(3600)));
-                    // At most the range asked for: a server that ignores
-                    // `Range` would otherwise send the whole archive.
-                    let bytes = crate::net::read_limited(resp, length.max(1))
-                        .await
-                        .map_err(|e| read_error(format!("PMTiles range from {}: {e}", crate::net::redact(&url))))?;
-                    let bytes = bytes::Bytes::from(bytes);
+                    let ttl = crate::cache::ttl(&resp.headers).map(|t| t.min(Duration::from_secs(3600)));
+                    let bytes = bytes::Bytes::from(resp.body);
                     if let (true, Some(ttl), Ok(mut c)) = (cache, ttl, PMTILES_RANGES.lock()) {
                         let body = std::sync::Arc::new(bytes.to_vec());
                         c.put(key, ttl, crate::net::Fetched { body, url: String::new() });
@@ -316,8 +316,8 @@ pub fn build_tile_urls(source: &TileSource, coords: &[TileCoord], pixel_ratio: f
 ///
 /// When `fail_on_tile_error` is `false`, individual tile failures are logged
 /// and skipped; the render continues with whatever tiles succeeded.
-pub async fn fetch_all_tiles(
-    client: &reqwest::Client,
+pub(crate) async fn fetch_all_tiles(
+    client: &crate::net::Client,
     urls: Vec<(TileCoord, String)>,
     source: &TileSource,
     timeout_ms: u32,
@@ -364,28 +364,24 @@ pub async fn fetch_all_tiles(
                 }
             }
 
-            let mut req = client.get(&url).timeout(timeout);
-            if let Some(header) = auth {
-                req = req.header("Authorization", header);
-            }
-            let resp = req
-                .send()
+            let headers: Vec<(&str, &str)> = auth.iter().map(|h| ("Authorization", h.as_str())).collect();
+            let resp = client
+                .get(&url, &headers, Some(timeout), crate::net::limit::TILE)
                 .await
-                .map_err(|_| BasemapError::TileFetchFailed {
-                    url: url.clone(),
-                    status: 0,
+                .map_err(|e| {
+                    if let crate::net::HttpError::Body(e) = e {
+                        log::warn!("tile {}: {e}", crate::net::redact(&url));
+                    }
+                    BasemapError::TileFetchFailed { url: url.clone(), status: 0 }
                 })?;
-            if !resp.status().is_success() {
+            if !resp.is_success() {
                 return Err(BasemapError::TileFetchFailed {
                     url: url.clone(),
-                    status: resp.status().as_u16(),
+                    status: resp.status,
                 });
             }
-            let headers = resp.headers().clone();
-            let data = crate::net::read_limited(resp, crate::net::limit::TILE).await.map_err(|e| {
-                log::warn!("tile {}: {e}", crate::net::redact(&url));
-                BasemapError::TileFetchFailed { url: url.clone(), status: 0 }
-            })?;
+            let headers = resp.headers;
+            let data = resp.body;
             if is_web_page(&headers, &data) {
                 return Err(BasemapError::TileIsWebPage { url: url.clone() });
             }
@@ -443,10 +439,9 @@ pub async fn fetch_all_tiles(
 
 /// Whether a tile response is a web page (a sign-in or error page) rather
 /// than tile data: by its content type, or an HTML start.
-fn is_web_page(headers: &reqwest::header::HeaderMap, body: &[u8]) -> bool {
+fn is_web_page(headers: &crate::net::Headers, body: &[u8]) -> bool {
     let html_type = headers
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
+        .get("content-type")
         .is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html"));
     let start: Vec<u8> = body.iter().skip_while(|b| b.is_ascii_whitespace()).take(15).map(u8::to_ascii_lowercase).collect();
     html_type || start.starts_with(b"<!doctype html") || start.starts_with(b"<html")

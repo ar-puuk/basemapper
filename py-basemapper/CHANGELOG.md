@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 (2026-12-01)
+
+No changes to the Python API. The shared Rust core now sends every download
+through one internal HTTP client (so that the R package can build for webR);
+nothing else changes for Python.
+
+### Fixes
+
+- An HTTP error fetching a PMTiles range or probing a tile's type reads
+  "HTTP 404", as other download errors do (it was "HTTP 404 Not Found").
+
 ## 0.4.0 (2026-11-24)
 
 Each setting now has one meaning everywhere: `zoom` is the detail,

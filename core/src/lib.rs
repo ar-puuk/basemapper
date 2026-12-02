@@ -134,11 +134,18 @@ use once_cell::sync::Lazy;
 use tokio::runtime::Runtime;
 
 // Thread-local tokio runtime shared across all render calls from binding crates.
-pub(crate) static RUNTIME: Lazy<Runtime> =
-    Lazy::new(|| Runtime::new().expect("failed to create basemapper tokio runtime"));
+// webR has no threads: there, one on the calling thread.
+pub(crate) static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
+    #[cfg(not(target_os = "emscripten"))]
+    let rt = Runtime::new();
+    #[cfg(target_os = "emscripten")]
+    let rt = tokio::runtime::Builder::new_current_thread().build();
+    rt.expect("failed to create basemapper tokio runtime")
+});
 
 /// The User-Agent sent with every request, identifying the app as tile
 /// usage policies ask (e.g. OpenStreetMap's).
+#[cfg_attr(target_os = "emscripten", allow(dead_code))] // the browser sets its own
 pub(crate) const USER_AGENT: &str =
     concat!("basemapper/", env!("CARGO_PKG_VERSION"), " (+https://github.com/ar-puuk/basemapper)");
 
@@ -149,20 +156,15 @@ pub(crate) const USER_AGENT: &str =
 /// `reqwest::Client` is a handle to one connection pool): renders reuse
 /// open connections and TLS sessions instead of building a client (and
 /// loading the TLS root store) and connecting again each time.
-pub(crate) fn http_client(timeout: std::time::Duration) -> Result<reqwest::Client, BasemapError> {
+pub(crate) fn http_client(timeout: std::time::Duration) -> Result<net::Client, BasemapError> {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static CLIENTS: Lazy<Mutex<HashMap<std::time::Duration, reqwest::Client>>> = Lazy::new(Default::default);
+    static CLIENTS: Lazy<Mutex<HashMap<std::time::Duration, net::Client>>> = Lazy::new(Default::default);
     let mut clients = CLIENTS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(c) = clients.get(&timeout) {
         return Ok(c.clone());
     }
-    let client = reqwest::Client::builder()
-        .timeout(timeout)
-        .use_rustls_tls()
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|e| BasemapError::RenderError(e.to_string()))?;
+    let client = net::Client::new(timeout).map_err(BasemapError::RenderError)?;
     clients.insert(timeout, client.clone());
     Ok(client)
 }
@@ -514,7 +516,7 @@ async fn render_async(request: RenderRequest) -> Result<RenderResult, BasemapErr
 }
 
 /// Render a request with its resolved, filtered style.
-async fn render_style(request: RenderRequest, client: reqwest::Client, style_json: String) -> Result<RenderResult, BasemapError> {
+async fn render_style(request: RenderRequest, client: crate::net::Client, style_json: String) -> Result<RenderResult, BasemapError> {
     // Extract tile source (may fetch TileJSON).
     let style_val: serde_json::Value = serde_json::from_str(&style_json)
         .map_err(|e| BasemapError::StyleParseError(e.to_string()))?;
@@ -639,7 +641,7 @@ fn check_max_tiles(requested: u32, limit: u32) -> Result<(), BasemapError> {
 /// Called both for normal bboxes and for each half of an anti-meridian split.
 async fn render_single_bbox(
     request: &RenderRequest,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     style_json: &str,
     tile_source: &TileSource,
     transparent: bool,
@@ -733,7 +735,7 @@ async fn render_single_bbox(
 /// stitch the pixel arrays horizontally (west first).
 async fn render_antimeridian_split(
     request: &RenderRequest,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     style_json: &str,
     tile_source: &TileSource,
     transparent: bool,
@@ -794,7 +796,7 @@ async fn render_antimeridian_split(
 /// TileJSON endpoint is fetched to obtain the tile URL template.
 async fn extract_tile_source_from_style(
     style: &serde_json::Value,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     auth: &net::Auth,
     style_base_url: Option<&str>,
 ) -> Result<TileSource, BasemapError> {
@@ -881,7 +883,7 @@ fn tilejson_base(url: &str) -> String {
 async fn resolve_source(
     source: &serde_json::Value,
     src_type: &str,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     auth: &net::Auth,
     style_base_url: Option<&str>,
 ) -> Result<ResolvedSource, BasemapError> {
@@ -993,7 +995,7 @@ fn check_archive_origin(archive: &str, style_base_url: Option<&str>) -> Result<(
 async fn fetch_pmtiles_tiles(
     url: &str,
     coords: &[tile_fetcher::TileCoord],
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     concurrency: u32,
     fail_on_tile_error: bool,
 ) -> Result<Vec<(tile_fetcher::TileCoord, tile_fetcher::TileData)>, BasemapError> {
@@ -1033,7 +1035,7 @@ async fn fetch_pmtiles_tiles(
 /// Open a PMTiles archive over HTTP (header and root directory).
 pub(crate) async fn open_pmtiles(
     url: &str,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
 ) -> Result<pmtiles::AsyncPmTilesReader<tile_fetcher::ArchiveBackend>, BasemapError> {
     let backend = tile_fetcher::ArchiveBackend::new(url.to_owned(), client.clone());
     pmtiles::AsyncPmTilesReader::try_from_source(backend)
@@ -1043,14 +1045,14 @@ pub(crate) async fn open_pmtiles(
 
 /// Resolve a potentially-relative URL against a base URL.
 ///
-/// `reqwest::Url::join` percent-encodes `{` and `}` in tile template
+/// `url::Url::join` percent-encodes `{` and `}` in tile template
 /// placeholders, so we decode them back after joining.
 pub(crate) fn resolve_url(url: &str, base: Option<&str>) -> String {
     if url.starts_with("http://") || url.starts_with("https://") {
         return url.to_owned();
     }
     if let Some(base_str) = base {
-        if let Ok(base_parsed) = reqwest::Url::parse(base_str) {
+        if let Ok(base_parsed) = url::Url::parse(base_str) {
             if let Ok(resolved) = base_parsed.join(url) {
                 return resolved
                     .to_string()
@@ -1084,7 +1086,7 @@ fn style_base_url_of(request: &RenderRequest) -> Option<&str> {
 /// `glyphs` URL template. Failures are logged and skipped (labels whose glyphs
 /// are missing are not drawn), as MapLibre does.
 async fn fetch_glyphs(
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     style: &serde_json::Value,
     style_base_url: Option<&str>,
     tiles: &[(tile_fetcher::TileCoord, tile_fetcher::TileData)],
@@ -1139,7 +1141,7 @@ async fn fetch_glyphs(
 /// load every sheet; images of sprites other than `default` are named
 /// `id:name`, as MapLibre addresses them.
 async fn fetch_sprite(
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     style: &serde_json::Value,
     style_base_url: Option<&str>,
     pixel_ratio: f64,
@@ -1203,7 +1205,7 @@ async fn fetch_sprite(
 #[allow(clippy::type_complexity)]
 async fn fetch_vector_inputs(
     request: &RenderRequest,
-    client: &reqwest::Client,
+    client: &crate::net::Client,
     style_json: &str,
     primary: &TileSource,
     bbox: [f64; 4],

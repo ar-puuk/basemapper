@@ -1,19 +1,35 @@
 # Makevars.win -- Windows build instructions for R CMD INSTALL
 #
 # Requirements:
-#   - RTools45 installed (RTOOLS45_HOME must be set, which R does automatically)
-#   - Rust with the x86_64-pc-windows-gnu target:
-#       rustup target add x86_64-pc-windows-gnu
+#   - RTools45 installed (R sets RTOOLS45_HOME / RTOOLS45_AARCH64_HOME)
+#   - Rust with the target for the machine:
+#       x86_64: rustup target add x86_64-pc-windows-gnu
+#       arm64:  rustup target add aarch64-pc-windows-gnullvm
+#
+# The Rust target: CARGO_BUILD_TARGET when set (R-universe sets it to
+# aarch64-pc-windows-gnullvm on arm64, and its cargo shim builds for it
+# whatever --target says), else the R build's own architecture.
+R_ARCH_NAME = $(shell "$(R_HOME)/bin/Rscript" -e "cat(R.version[['arch']])")
+ifneq ($(CARGO_BUILD_TARGET),)
+TARGET = $(CARGO_BUILD_TARGET)
+else ifeq ($(R_ARCH_NAME),aarch64)
+TARGET = aarch64-pc-windows-gnullvm
+else
+TARGET = x86_64-pc-windows-gnu
+endif
 
-TARGET         = x86_64-pc-windows-gnu
 CARGO_MANIFEST = $(CURDIR)/../Cargo.toml
 
-# RTools45 ships GCC 14 which dropped libgcc_eh.a, but Rust's windows-gnu
-# target still links -lgcc_eh.  Create an empty stub so the linker is satisfied.
+# x86_64 only: RTools45 ships GCC 14 which dropped libgcc_eh.a, but Rust's
+# windows-gnu target still links -lgcc_eh.  Create an empty stub so the
+# linker is satisfied.  (The arm64 toolchain is LLVM and needs no stub.)
+ifeq ($(TARGET),x86_64-pc-windows-gnu)
 RTOOLS_STATIC_LIB = $(RTOOLS45_HOME)/x86_64-w64-mingw32.static.posix/lib
 $(shell test -f "$(RTOOLS_STATIC_LIB)/libgcc_eh.a" || \
   "$(RTOOLS45_HOME)/x86_64-w64-mingw32.static.posix/bin/ar.exe" crs \
   "$(RTOOLS_STATIC_LIB)/libgcc_eh.a")
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = $(RTOOLS45_HOME)/x86_64-w64-mingw32.static.posix/bin/gcc.exe
+endif
 
 # Workspace target dir (src/ -> r-basemapper/ -> repo root).
 # Keeping build-script executables here satisfies Application Control policies
@@ -26,8 +42,8 @@ STATLIB = $(LIBDIR)/libr_basemapper.a
 VENDORED_CORE = $(CURDIR)/rust/core
 REPO_CORE     = $(CURDIR)/../../core
 
-# $(CURDIR) is src/ at make time; configure.win writes libR.dll.a there.
-PKG_LIBS = -L$(CURDIR) -L$(LIBDIR) -lr_basemapper -lR.dll \
+# R's own Makeconf links R.dll (-lR) after these.
+PKG_LIBS = -L$(LIBDIR) -lr_basemapper \
   -lws2_32 -lbcrypt -lcrypt32 -lsecur32 -lntdll -ladvapi32 -luserenv \
   -lole32 -lgdi32
 
@@ -50,7 +66,6 @@ sync-core:
 	fi
 
 $(STATLIB): sync-core
-	export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(RTOOLS45_HOME)/x86_64-w64-mingw32.static.posix/bin/gcc.exe"; \
 	cargo build --release --locked \
 	  --target=$(TARGET) \
 	  --manifest-path="$(CARGO_MANIFEST)" \
